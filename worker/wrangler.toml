@@ -20,7 +20,7 @@ ALLOWED_EMAILS = "christine@example.com,zachary@example.com"
 [[d1_databases]]
 binding = "DB"
 database_name = "rolodex-db"
-database_id = "REPLACE_ME"
+database_id = "56c6b21c-6bbc-4a04-b8c9-5ed32a876a23"
 migrations_dir = "migrations"
 
 # Photos. Create the bucket first:  npx wrangler r2 bucket create rolodex-photos
