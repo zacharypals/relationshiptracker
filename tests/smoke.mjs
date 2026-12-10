@@ -39,7 +39,7 @@ await step('persists after reload (synced)', async()=>{ await page.waitForTimeou
 for (const t of ['Review','Groups','More']) await step('tab '+t, async()=>{ await page.getByRole('button',{name:new RegExp(t)}).first().click(); await page.waitForTimeout(300); await page.screenshot({path:`/tmp/s-${t}.png`}); });
 await step('import review: edit a headline, then save', async()=>{
   await page.getByRole('button',{name:/More/}).first().click();
-  await page.getByText('Import from ChatGPT',{exact:true}).first().click();
+  await page.getByText(/^Import people/).first().click();
   await page.locator('textarea').first().fill(JSON.stringify({"schema": "relationship-app-import", "version": 1, "sourceLabel": "Test import (fictional)", "people": [{"ref": "tmp-1", "action": "create", "match": {"names": ["Test Person One"]}, "fields": {"name": {"first": "Test", "last": "Person One"}, "headline": "Fictional person for tests", "interests": ["chess"]}, "source": {"note": "test"}}, {"ref": "tmp-2", "action": "create", "match": {"names": ["Sample Two"]}, "fields": {"name": {"first": "Sample", "last": "Two"}, "headline": "Another fictional person"}, "source": {"note": "test"}}], "skipped": [{"name": "Nobody", "reason": "fictional"}]}));
   await page.getByRole('button',{name:'Review',exact:true}).last().click();
   await page.getByText('Edit',{exact:true}).first().click();
@@ -50,6 +50,29 @@ await step('import review: edit a headline, then save', async()=>{
   await page.getByRole('button',{name:/^Save \d+/}).click();
   await page.getByRole('button',{name:/People/}).first().click();
   await page.getByText('Sample').first().waitFor({timeout:5000});
+});
+await step('assistant proposal appears, can be reviewed and approved', async()=>{
+  const W=(m,u,b,h={})=>worker.fetch(new Request('https://api.test'+u,{method:m,headers:{Origin:ORIGIN,'Content-Type':'application/json',...h},body:b?JSON.stringify(b):undefined}),env).then(r=>r.json());
+  const k=await W('POST','/api/assistant-keys',{label:'Claude'},{Authorization:'Bearer '+ex.session_token});
+  const r=await W('POST','/mcp/'+k.key,{jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'propose_changes',arguments:{import:{schema:'relationship-app-import',version:1,sourceLabel:'From assistant (fictional)',people:[{ref:'tmp-1',action:'create',fields:{name:{first:'Proposed',last:'Pat'},headline:'Sent by an assistant'},source:{note:'t'}}]}}}});
+  if(r.result.isError) throw new Error('propose failed');
+  await page.reload();
+  await page.getByRole('button',{name:/More/}).first().click();
+  await page.getByText(/Import people \(1 waiting\)/).click();
+  await page.getByText('Waiting for your approval').waitFor({timeout:8000});
+  await page.screenshot({path:'/tmp/s-waiting.png'});
+  await page.getByRole('button',{name:'Review',exact:true}).first().click();
+  await page.getByText('Sent by an assistant').first().waitFor({timeout:3000});
+  await page.getByRole('button',{name:/^Save \d+/}).click();
+  await page.getByRole('button',{name:/People/}).first().click();
+  await page.getByText('Proposed').first().waitFor({timeout:5000});
+});
+await step('assistant key screen: make and list a key', async()=>{
+  await page.getByRole('button',{name:/More/}).first().click();
+  await page.getByRole('button',{name:/More/}).first().click();   // second tap returns to the tab's first screen
+  await page.getByText('Make a key').click();
+  await page.getByText('Your connector address').waitFor({timeout:4000});
+  await page.screenshot({path:'/tmp/s-key.png'});
 });
 console.log(errors.length? 'ERRORS:\n'+[...new Set(errors)].join('\n') : 'no page errors');
 await browser.close(); srv.close();

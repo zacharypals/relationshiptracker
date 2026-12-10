@@ -16,6 +16,7 @@ const SYNC_SPLITS = {
   groups: 'map',        // one doc per group (g_…)
   reviews: 'map',       // one doc per flashcard state
   changesets: 'map',    // one doc per import batch (c_…)
+  proposals: 'map',     // changes an assistant sent for the user to approve (pr_…)
   // settings: one whole document
 };
 // Collections that were renamed: [from, to]. None yet.

@@ -182,5 +182,85 @@ test('assembleBackup: map collections become {id: doc}, single-document collecti
   const j = JSON.parse(text);
   assert.deepEqual(j.people, { p_1: { a: 1 }, p_2: { a: 2 } });
   assert.deepEqual(j.settings, { id: 'main' });
-  assert.deepEqual(Object.keys(SPLITS).sort(), ['changesets', 'groups', 'interactions', 'people', 'reviews']);
+  assert.deepEqual(Object.keys(SPLITS).sort(), ['changesets', 'groups', 'interactions', 'people', 'proposals', 'reviews']);
+});
+
+// ── Assistant access (keys + MCP connector + proposals) ──
+const rpc = (env, key, method, params, id = 1) => call(env, 'POST', `/mcp/${key}`, { body: { jsonrpc: '2.0', id, method, params } });
+const tool = async (env, key, name, args = {}) => (await rpc(env, key, 'tools/call', { name, arguments: args })).data.result;
+async function makeKey(env, token, label = 'Claude') {
+  const r = await call(env, 'POST', '/api/assistant-keys', { token, body: { label } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  return r.data;
+}
+const goodImport = { schema: 'relationship-app-import', version: 1, sourceLabel: 'Test', people: [{ ref: 'tmp-1', action: 'create', fields: { name: { first: 'Ada' }, headline: 'Mathematician' } }] };
+
+test('assistant keys: made by a signed-in user, shown once, stored hashed, listed without the key, revocable', async () => {
+  const env = makeEnv();
+  const { session_token: t } = await signIn(env, 'christine@example.com');
+  assert.equal((await call(env, 'POST', '/api/assistant-keys', { body: { label: 'x' } })).status, 401);   // no session
+  const k = await makeKey(env, t);
+  assert.match(k.key, /^rk_/); assert.ok(k.url.endsWith('/mcp/' + k.key));
+  const row = await env.DB.prepare('SELECT key_hash FROM assistant_keys').first();
+  assert.ok(row.key_hash && !row.key_hash.includes(k.key));
+  const list = await call(env, 'GET', '/api/assistant-keys', { token: t });
+  assert.equal(list.data.keys.length, 1); assert.equal(JSON.stringify(list.data).includes(k.key), false);
+  assert.equal((await rpc(env, k.key, 'ping')).status, 200);
+  assert.equal((await call(env, 'DELETE', '/api/assistant-keys/' + k.id, { token: t })).status, 200);
+  assert.equal((await rpc(env, k.key, 'ping')).status, 401);
+  assert.equal((await call(env, 'GET', '/api/assistant-keys', { token: t })).data.keys.length, 0);
+  for (let i = 0; i < 5; i++) await makeKey(env, t);
+  assert.equal((await call(env, 'POST', '/api/assistant-keys', { token: t, body: {} })).status, 400);   // at most 5 active keys
+});
+
+test('connector: MCP handshake, tool list, bad keys refused, removed email locks the key out', async () => {
+  const env = makeEnv();
+  const { session_token: t } = await signIn(env, 'christine@example.com');
+  const k = await makeKey(env, t);
+  const init = await rpc(env, k.key, 'initialize', { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 't', version: '1' } });
+  assert.equal(init.data.result.serverInfo.name, 'rolodex'); assert.ok(init.data.result.capabilities.tools);
+  const note = await call(env, 'POST', `/mcp/${k.key}`, { body: { jsonrpc: '2.0', method: 'notifications/initialized' } });
+  assert.equal(note.status, 202);
+  const tl = await rpc(env, k.key, 'tools/list');
+  assert.deepEqual(tl.data.result.tools.map((x) => x.name).sort(), ['get_import_format', 'list_people', 'propose_changes']);
+  assert.equal((await rpc(env, 'rk_' + 'a'.repeat(40), 'ping')).status, 401);
+  assert.equal((await rpc(env, 'nonsense', 'ping')).status, 401);
+  assert.equal((await call(env, 'GET', `/mcp/${k.key}`)).status, 405);
+  assert.ok((await tool(env, k.key, 'get_import_format')).content[0].text.includes('RULES'));
+  env.ALLOWED_EMAILS = 'zach@example.com';
+  assert.equal((await rpc(env, k.key, 'ping')).status, 401);
+});
+
+test('propose_changes: saved only as a pending proposal in that user\'s own data; nothing else is written; roster has no private notes', async () => {
+  const env = makeEnv();
+  const a = await signIn(env, 'christine@example.com'), b = await signIn(env, 'zach@example.com');
+  const k = await makeKey(env, a.session_token);
+  await put(env, a.session_token, [
+    { c: 'people', i: 'p_1', b: 0, j: JSON.stringify({ id: 'p_1', name: { first: 'Grace', last: 'Hopper' }, headline: 'Admiral', notes: 'SECRET NOTE', contact: { handles: [{ handle: '@grace' }] } }) },
+  ]);
+  const ros = await tool(env, k.key, 'list_people', { search: 'grace' });
+  const rd = JSON.parse(ros.content[0].text);
+  assert.equal(rd.roster.length, 1); assert.equal(rd.roster[0].name, 'Grace Hopper'); assert.deepEqual(rd.roster[0].handles, ['@grace']);
+  assert.equal(ros.content[0].text.includes('SECRET NOTE'), false);
+  const r = await tool(env, k.key, 'propose_changes', { import: goodImport, note: 'from chat' });
+  assert.ok(!r.isError, JSON.stringify(r));
+  const mine = await call(env, 'GET', '/api/docs', { token: a.session_token });
+  const props = mine.data.docs.filter((d) => d.c === 'proposals');
+  assert.equal(props.length, 1); assert.equal(props[0].d.status, 'pending'); assert.equal(props[0].d.from, 'Claude'); assert.equal(props[0].d.counts.people, 1);
+  assert.equal(mine.data.docs.filter((d) => d.c === 'people').length, 1);   // still only the one person; nothing was added
+  const theirs = await call(env, 'GET', '/api/docs', { token: b.session_token });
+  assert.equal(theirs.data.docs.length, 0);
+});
+
+test('propose_changes: bad or oversized input is refused, and too many waiting proposals are refused', async () => {
+  const env = makeEnv();
+  const { session_token: t } = await signIn(env, 'christine@example.com');
+  const k = await makeKey(env, t);
+  for (const bad of [{}, { import: 'x' }, { import: { people: [] } }, { import: { people: Array.from({ length: 51 }, () => ({})) } },
+    { import: { people: [{ fields: { notes: 'x'.repeat(250_000) } }] } }]) {
+    assert.equal((await tool(env, k.key, 'propose_changes', bad)).isError, true);
+  }
+  for (let i = 0; i < 20; i++) assert.ok(!(await tool(env, k.key, 'propose_changes', { import: goodImport })).isError);
+  assert.equal((await tool(env, k.key, 'propose_changes', { import: goodImport })).isError, true);
+  assert.equal((await rpc(env, k.key, 'tools/call', { name: 'nope', arguments: {} })).data.error.code, -32602);
 });

@@ -24,7 +24,7 @@ const UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
 
 // Must match SYNC_SPLITS in src/engine.js (a test enforces it). Anything not listed is one whole document ('_').
 export const SPLITS = {
-  people: 'map', interactions: 'map', groups: 'map', reviews: 'map', changesets: 'map',
+  people: 'map', interactions: 'map', groups: 'map', reviews: 'map', changesets: 'map', proposals: 'map',
 };
 
 export function ptDate(d = new Date()) {

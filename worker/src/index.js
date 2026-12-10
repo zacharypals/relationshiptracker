@@ -9,8 +9,9 @@ import { authExchange, authLogout, authenticate, googleScope } from './auth.js';
 import { backupNow, runNightlyBackups } from './backup.js';
 import { listDocs, listChanges, putDocs } from './docs.js';
 import { photosApi } from './photos.js';
+import { keysApi, mcpHandler } from './assistant.js';
 
-export const WORKER_VERSION = '0.1.0';
+export const WORKER_VERSION = '0.2.0';
 
 export default {
   async fetch(req, env) {
@@ -28,6 +29,8 @@ export default {
         res = await authExchange(req, env);
       } else if (path === '/auth/logout' && method === 'POST') {
         res = await authLogout(req, env);
+      } else if (path.startsWith('/mcp/')) {
+        res = await mcpHandler(req, env, path.slice(5));
       } else if (path.startsWith('/api/')) {
         const auth = await authenticate(req, env);
         res = auth.error ? auth.error : await routeApi(req, env, url, auth.user);
@@ -65,6 +68,7 @@ async function routeApi(req, env, url, user) {
   if (path === '/api/docs' && method === 'GET') return listDocs(env, user);
   if (path === '/api/docs' && method === 'PUT') return putDocs(env, user, await req.json().catch(() => null));
   if (path === '/api/changes' && method === 'GET') return listChanges(env, user, url.searchParams.get('since'));
+  if (path.startsWith('/api/assistant-keys')) return keysApi(req, env, url, user);
   if (path.startsWith('/api/photos/')) return photosApi(req, env, url, user);
   return json({ error: 'not_found' }, 404);
 }

@@ -9,9 +9,10 @@ function App() {
   const [groups, setGroups] = useSynced('groups', {});
   const [reviews, setReviews] = useSynced('reviews', {});
   const [changesets, setChangesets] = useSynced('changesets', {});
+  const [proposals, setProposals] = useSynced('proposals', {});
   const [settings, setSettings] = useSynced('settings', {});
   const dataRef = useRef({});
-  dataRef.current = { people, interactions, groups, reviews, changesets, settings };
+  dataRef.current = { people, interactions, groups, reviews, changesets, proposals, settings };
 
   const [authUser, setAuthUser] = useState(null);
   const [authLoading, setAuthLoading] = useState(true);
@@ -58,6 +59,7 @@ function App() {
     if (it) toast('Interaction deleted.', () => setInteractions((prev) => ({ ...prev, [id]: it })));
   }, []);
   const saveGroup = useCallback((g) => { const t = nowIso(); const doc = { id: newId('g_'), createdAt: t, aliases: [], ...g, updatedAt: t }; setGroups((prev) => ({ ...prev, [doc.id]: doc })); return doc; }, []);
+  const deleteProposal = useCallback((id) => setProposals((prev) => { const n = { ...prev }; delete n[id]; return n; }), []);
   const deleteGroup = useCallback((id) => setGroups((prev) => { const n = { ...prev }; delete n[id]; return n; }), []);
   const recordReview = useCallback((card, state) => setReviews((prev) => ({ ...prev, [card.id]: reviewDoc(card, state) })), []);
   const saveSettings = useCallback((s) => setSettings(s), []);
@@ -137,7 +139,8 @@ function App() {
     Sync.wipeLocal(); clearSession(); clearEmail(); setAuthUser(null); setStacks({ people: [], review: [], groups: [], more: [] });
   }
 
-  const D = { people, interactions, groups, reviews, changesets, settings, me, tab, setTab: switchTab, go, back, replaceTop,
+  const waiting = Object.values(proposals).filter((p) => p && p.status === 'pending');
+  const D = { people, interactions, groups, reviews, changesets, proposals, waiting, deleteProposal, settings, me, tab, setTab: switchTab, go, back, replaceTop,
     savePerson, deletePerson, saveInteraction, deleteInteraction, saveGroup, deleteGroup, recordReview, saveSettings, applyImportResult, undoImport, refreshMe, signOut };
 
   if (authLoading) return <div className="splash"><div className="logo">Rolodex</div><div className="muted">Loading…</div></div>;
@@ -174,7 +177,7 @@ function App() {
         <div className={'status' + (saveStatus === 'saving' || pending ? ' show' : '')}>{saveStatus === 'saving' || pending ? 'Saving…' : ''}</div>
         {!editing && (
           <nav className="tabbar">{TABS.map(([k, label, icon]) => (
-            <button key={k} className={tab === k ? 'on' : ''} onClick={() => { if (tab === k && stacks[k].length) { setStacks((s) => ({ ...s, [k]: [] })); } switchTab(k); }}><span className="ti">{icon}</span><span>{label}</span></button>))}</nav>
+            <button key={k} className={tab === k ? 'on' : ''} onClick={() => { if (tab === k && stacks[k].length) { setStacks((s) => ({ ...s, [k]: [] })); } switchTab(k); }}><span className="ti">{icon}</span><span>{label}{k === 'more' && waiting.length > 0 ? ' •' : ''}</span></button>))}</nav>
         )}
         <ToastHost />
       </div>

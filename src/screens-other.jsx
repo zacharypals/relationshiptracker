@@ -157,8 +157,12 @@ function ImportScreen() {
   const [replace, setReplace] = useState({});   // ref → { path: true }
   const [addAnyway, setAddAnyway] = useState({});
   const [newTypes, setNewTypes] = useState({});
-  const check = () => {
-    const r = parseImport(text);
+  const [propId, setPropId] = useState(null);   // the assistant proposal being reviewed, if any
+  const check = (override, fromProposal) => {
+    const src = typeof override === 'string' ? override : text;
+    if (typeof override === 'string') setText(override);
+    setPropId(fromProposal || null);
+    const r = parseImport(src);
     if (!r.ok) { setErr(r.error); setPlan(null); return; }
     const w = [];
     const pl = normalizeImport(r.data, (m) => w.push(m));
@@ -186,17 +190,27 @@ function ImportScreen() {
     const res = applyImport(plan, decisionsFor(), { people: D.people, groups: D.groups, interactions: D.interactions, settings: D.settings }, { addAnyway: names, newTypes: unknownTypes.filter((l) => newTypes[l]) });
     D.applyImportResult(res);
     toast(`Imported: ${res.counts.created} new, ${res.counts.updated} updated.`, () => D.undoImport(res.changeset.id));
-    setPlan(null); setText('');
+    if (propId) D.deleteProposal(propId);
+    setPlan(null); setText(''); setPropId(null);
   };
   const doneCount = plan ? plan.entries.filter((e) => dec[e.ref] && dec[e.ref].mode !== 'skip').length + Object.values(addAnyway).filter(Boolean).length : 0;
   return (
-    <div className="screen"><Header title="Import from ChatGPT" onBack={D.back} />
+    <div className="screen"><Header title="Import people" onBack={D.back} />
       {!plan ? (
         <div className="pad">
+          {D.waiting.length > 0 && (
+            <Section title="Waiting for your approval">
+              <ul className="plain">{D.waiting.slice().sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))).map((p) => (
+                <li key={p.id}><b>{(p.data && p.data.sourceLabel) || 'Proposal'}</b> <span className="muted">from {p.from || 'an assistant'} · {p.counts ? p.counts.people : '?'} {p.counts && p.counts.people === 1 ? 'person' : 'people'} · {String(p.createdAt).slice(0, 10)}</span>
+                  {p.note && <div className="muted">{p.note}</div>}
+                  <div className="row"><button className="btn" onClick={() => check(JSON.stringify(p.data), p.id)}>Review</button>
+                    <button className="btn ghost" onClick={() => { if (Confirm('Throw this proposal away?')) D.deleteProposal(p.id); }}>Dismiss</button></div></li>))}</ul>
+            </Section>
+          )}
           <p className="muted">Paste the JSON ChatGPT gave you (use the code block’s copy button). Nothing is saved until you review it.</p>
           <textarea rows="10" value={text} onChange={(e) => setText(e.target.value)} placeholder='{ "schema": "relationship-app-import", … }' />
           {err && <div className="error">{err}</div>}
-          <div className="row"><button className="btn" onClick={check} disabled={!text.trim()}>Review</button></div>
+          <div className="row"><button className="btn" onClick={() => check()} disabled={!text.trim()}>Review</button></div>
           <RosterBox />
         </div>
       ) : (
@@ -303,6 +317,40 @@ function ImportHistory() {
   );
 }
 
+// ───────────── Assistant access ─────────────
+// A key lets an assistant (e.g. Claude, through a custom connector) SEND proposals. It can't save anything; you approve on the Import screen.
+function AssistantAccess() {
+  const [keys, setKeys] = useState(null);
+  const [label, setLabel] = useState('Claude');
+  const [made, setMade] = useState(null);
+  const [err, setErr] = useState('');
+  const load = () => api('/api/assistant-keys').then((r) => setKeys(r.keys)).catch(() => setKeys([]));
+  useEffect(() => { load(); }, []);
+  const make = async () => {
+    setErr('');
+    try { setMade(await api('/api/assistant-keys', { method: 'POST', body: { label } })); load(); }
+    catch (e) { setErr(e.code === 'too_many_keys' ? 'Too many keys. Remove one first.' : (e.message || 'Could not make a key')); }
+  };
+  const revoke = async (k) => { if (!Confirm(`Remove access for “${k.label}”? It stops working right away.`)) return; try { await api('/api/assistant-keys/' + k.id, { method: 'DELETE' }); load(); } catch (e) { toast(e.message || 'Could not remove'); } };
+  const copy = async () => { try { await navigator.clipboard.writeText(made.url); toast('Connector address copied.'); } catch { toast('Could not copy. Select the address and copy it.'); } };
+  return (
+    <Section title="Assistant access">
+      <p className="muted">Lets an assistant like Claude send you people to add or update. It can read names and headlines, but it cannot save anything. You review and approve every change on the Import screen.</p>
+      {(keys || []).map((k) => <div className="row" key={k.id}><div className="rowtext"><b>{k.label}</b><div className="muted">Made {new Date(k.created_at).toISOString().slice(0, 10)}{k.last_used_at ? ' · last used ' + new Date(k.last_used_at).toISOString().slice(0, 10) : ' · never used'}</div></div><button className="link danger" onClick={() => revoke(k)}>Remove</button></div>)}
+      <div className="row"><input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Name, e.g. Claude" /><button className="btn" onClick={make} disabled={!label.trim()}>Make a key</button></div>
+      {err && <div className="error">{err}</div>}
+      {made && (
+        <Sheet title="Your connector address" onClose={() => setMade(null)} footer={<button className="btn" onClick={() => setMade(null)}>Done</button>}>
+          <p>Copy this address now. It is shown only once. Anyone who has it can send proposals, so keep it private.</p>
+          <textarea readOnly rows="4" value={made.url} onFocus={(e) => e.target.select()} />
+          <div className="row"><button className="btn" onClick={copy}>Copy address</button></div>
+          <p className="muted">In Claude: Settings → Connectors → Add custom connector. Paste this address as the URL. Leave the sign-in fields empty.</p>
+        </Sheet>
+      )}
+    </Section>
+  );
+}
+
 // ───────────── More ─────────────
 function MoreScreen() {
   const D = useData();
@@ -318,7 +366,8 @@ function MoreScreen() {
   const me = D.me, b = me && me.backup;
   return (
     <div className="screen"><Header title="More" />
-      <Section title="Bring people in"><button className="btn" onClick={() => D.go({ name: 'import' })}>Import from ChatGPT</button></Section>
+      <Section title="Bring people in"><button className="btn" onClick={() => D.go({ name: 'import' })}>Import people{D.waiting.length ? ` (${D.waiting.length} waiting)` : ''}</button></Section>
+      <AssistantAccess />
       <ImportHistory />
       <Section title="Interaction types" right={<button className="link" onClick={() => D.go({ name: 'types' })}>Edit</button>}><div className="chips">{allTypes(D.settings).filter((t) => !t.hidden).map((t) => <Chip key={t.id}>{t.label}{t.passive ? ' (passive)' : ''}</Chip>)}</div></Section>
       <Section title="Reviewing"><Field label="Cards per session"><select value={(D.settings && D.settings.reviewSessionSize) || 15} onChange={(e) => D.saveSettings({ ...D.settings, id: 'main', reviewSessionSize: +e.target.value })}>{[5, 10, 15, 25, 40].map((n) => <option key={n}>{n}</option>)}</select></Field></Section>
