@@ -10,10 +10,10 @@ compatibility_date = "2025-09-01"
 
 [vars]
 # Origin of the GitHub Pages site (scheme + host only, no path).
-ALLOWED_ORIGIN = "https://REPLACE_ME.github.io"
+ALLOWED_ORIGIN = "https://zacharypals.github.io"
 # Comma-separated; each must exactly match an "Authorized redirect URI" on the Google OAuth client.
-REDIRECT_URI = "https://REPLACE_ME.github.io/REPO_NAME/oauth.html"
-GOOGLE_CLIENT_ID = "REPLACE_ME.apps.googleusercontent.com"
+REDIRECT_URI = "https://zacharypals.github.io/relationshiptracker/oauth.html"
+GOOGLE_CLIENT_ID = "168069175244-v03iipu8imjjv9fr7i1eje8uhpnn0soa.apps.googleusercontent.com"
 # Comma-separated. Each person gets a fully separate data space. Removing an email locks it out on the next request.
 ALLOWED_EMAILS = "christine@example.com,zachary@example.com"
 

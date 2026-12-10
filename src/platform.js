@@ -6,8 +6,8 @@
 // ─────────────────────────────────────────────
 const APP_CONFIG = {
   API_URL: 'https://rolodex-api.REPLACE_ME.workers.dev',   // printed by `wrangler deploy`
-  CLIENT_ID: 'REPLACE_ME.apps.googleusercontent.com',
-  REDIRECT_URI: 'https://REPLACE_ME.github.io/REPO_NAME/oauth.html',
+  CLIENT_ID: '168069175244-v03iipu8imjjv9fr7i1eje8uhpnn0soa.apps.googleusercontent.com',
+  REDIRECT_URI: 'https://zacharypals.github.io/relationshiptracker/oauth.html',
   // Every app on one github.io host shares ONE localStorage, so each app needs its own prefix.
   STORAGE_PREFIX: 'rolo_',
 };
