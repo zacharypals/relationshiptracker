@@ -105,3 +105,5 @@ textarea{min-height:80px;resize:vertical}
 .set-tile:disabled{opacity:.4;cursor:default}.st-name{font-weight:600}.st-count{font-size:13px;color:var(--muted)}
 .seg{display:flex;border:1px solid var(--line);border-radius:12px;overflow:hidden}.seg button{flex:1;padding:10px;background:var(--bg);border:0;cursor:pointer}.seg button.on{background:var(--accent);color:var(--accent-ink);font-weight:600}
 .count-row{display:flex;gap:10px}.count-row input{max-width:110px}.count-row .btn.on{background:var(--accent);color:var(--accent-ink)}
+.st-why{font-size:12px;color:var(--warn)}
+.set-tile:disabled{opacity:.7}

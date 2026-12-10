@@ -106,8 +106,10 @@ function StudySetup({ setup, setSetup, start }) {
     <div className="screen study"><Header title="Study" sub="Choose who to practice" />
       {anyCards === 0 ? <div className="empty"><h2>No cards yet</h2><p>Cards appear for people who have a photo and a name. Add photos to the people you want to remember.</p></div> : <>
         <Section title="1. Who">
-          <div className="tiles">{tiles.map(([k, label]) => { const c = countFor([k]); const on = sel.includes(k); return (
-            <button key={k} className={'set-tile' + (on ? ' on' : '')} aria-pressed={on} disabled={c === 0 && !on} onClick={() => toggle(k)}><span className="st-name">{label}</span><span className="st-count">{c} {c === 1 ? 'card' : 'cards'}</span></button>); })}</div>
+          <div className="tiles">{tiles.map(([k, label]) => { const c = countFor([k]); const on = sel.includes(k);
+            const why = c > 0 ? '' : (buildDeck(D.people, D.reviews, { only: studyPeople([k], D.people, D.interactions, D.settings), mode: 'all' }).total > 0 ? 'Nothing due. Try All cards.' : 'No cards: people need a photo and a name.');
+            return (
+            <button key={k} className={'set-tile' + (on ? ' on' : '')} aria-pressed={on} disabled={c === 0 && !on} onClick={() => toggle(k)}><span className="st-name">{label}</span><span className="st-count">{c} {c === 1 ? 'card' : 'cards'}</span>{why && <span className="st-why">{why}</span>}</button>); })}</div>
           <div className="hint">Pick one or more. Recently added and Longest since contact each use 20 people.</div>
         </Section>
         <Section title="2. Which cards">
