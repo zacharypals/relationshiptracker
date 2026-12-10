@@ -17,7 +17,7 @@ const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome'
 const ctx = await browser.newContext({ viewport:{width:390,height:800}, serviceWorkers:'block', permissions:[] });
 const page = await ctx.newPage();
 const errors=[]; page.on('pageerror',e=>errors.push('pageerror: '+e.message)); page.on('console',m=>{ if(m.type()==='error') errors.push('console: '+m.text()); });
-await page.route('https://rolodex-api.REPLACE_ME.workers.dev/**', async (route)=>{
+await page.route('https://rolodex-api.plannertracker.workers.dev/**', async (route)=>{
   const r=route.request(); const u=new URL(r.url());
   const res=await worker.fetch(new Request('https://api.test'+u.pathname+u.search,{method:r.method(),headers:{...r.headers(),origin:ORIGIN},body:r.postDataBuffer()||undefined}),env);
   const buf=Buffer.from(await res.arrayBuffer()); const h=Object.fromEntries(res.headers.entries());

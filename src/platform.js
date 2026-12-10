@@ -5,7 +5,7 @@
 // CONFIG — set these three values after creating the Worker and the Google OAuth client (see SETUP.md)
 // ─────────────────────────────────────────────
 const APP_CONFIG = {
-  API_URL: 'https://rolodex-api.REPLACE_ME.workers.dev',   // printed by `wrangler deploy`
+  API_URL: 'https://rolodex-api.plannertracker.workers.dev',   // printed by `wrangler deploy`
   CLIENT_ID: '168069175244-v03iipu8imjjv9fr7i1eje8uhpnn0soa.apps.googleusercontent.com',
   REDIRECT_URI: 'https://zacharypals.github.io/relationshiptracker/oauth.html',
   // Every app on one github.io host shares ONE localStorage, so each app needs its own prefix.
