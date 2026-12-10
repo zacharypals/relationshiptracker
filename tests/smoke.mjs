@@ -48,23 +48,27 @@ await step('add a person', async()=>{
 await page.screenshot({path:'/tmp/s2-person.png'});
 await step('persists after reload (synced)', async()=>{ await page.waitForTimeout(2500); await page.reload(); await page.getByText('Ada').first().waitFor({timeout:8000}); });
 for (const t of ['Study','Groups','More']) await step('tab '+t, async()=>{ await page.getByRole('button',{name:new RegExp(t)}).first().click(); await page.waitForTimeout(300); await page.screenshot({path:`/tmp/s-${t}.png`}); });
-await step('appearance: mode and style switch, saved per device', async()=>{
-  await page.getByRole('button',{name:/More/}).first().click(); await page.waitForTimeout(300);
-  await page.getByRole('button',{name:'Dark',exact:true}).click();
-  if (await page.evaluate(()=>document.documentElement.getAttribute('data-theme'))!=='dark') throw new Error('dark not applied');
+await step('appearance: header buttons cycle mode; palette sheet picks style; saved per device', async()=>{
+  const attr=(n)=>page.evaluate((n)=>document.documentElement.getAttribute(n),n);
+  await page.getByRole('button',{name:/^Appearance:/}).click();   // auto -> light
+  if (await attr('data-theme')!=='light') throw new Error('expected light, got '+await attr('data-theme'));
+  await page.getByRole('button',{name:/^Appearance:/}).click();   // light -> dark
+  if (await attr('data-theme')!=='dark') throw new Error('dark not applied');
   await page.screenshot({path:'/tmp/s-theme-dark.png'});
-  await page.getByRole('button',{name:'Light',exact:true}).click();
+  await page.getByRole('button',{name:/^Appearance:/}).click();   // dark -> auto
+  if (await attr('data-theme')!=='auto') throw new Error('auto not applied');
+  await page.getByRole('button',{name:/^Appearance:/}).click();   // -> light
   for (const [lbl,key] of [['Warm paper','paper'],['Terracotta','terra'],['Espresso light','espresso']]) {
+    await page.getByRole('button',{name:'Choose a color style'}).click();
     await page.getByRole('button',{name:lbl}).click();
-    if (await page.evaluate(()=>document.documentElement.getAttribute('data-preset'))!==key) throw new Error('preset '+key+' not applied');
+    if (await attr('data-preset')!==key) throw new Error('preset '+key+' not applied');
     await page.screenshot({path:'/tmp/s-theme-'+key+'.png'});
+    await page.getByRole('button',{name:'Close'}).click();
   }
-  await page.getByRole('button',{name:'Dark',exact:true}).click();
+  await page.getByRole('button',{name:/^Appearance:/}).click();   // light -> dark
   await page.reload(); await page.waitForTimeout(500);
-  const t=await page.evaluate(()=>document.documentElement.getAttribute('data-theme'));
-  if (t!=='dark') throw new Error('theme not remembered after reload: '+t);
-  await page.getByRole('button',{name:/More/}).first().click(); await page.getByRole('button',{name:'Auto',exact:true}).click();
-  await page.getByRole('button',{name:/People/}).first().click();
+  if (await attr('data-theme')!=='dark') throw new Error('theme not remembered after reload');
+  await page.getByRole('button',{name:/^Appearance:/}).click();   // dark -> auto
 });
 await step('map: address becomes a pin; near-here lists distance', async()=>{
   await page.getByRole('button',{name:/People/}).first().click();

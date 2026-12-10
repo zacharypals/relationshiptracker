@@ -81,10 +81,52 @@ function Avatar({ person, size = 'md', variant = 'thumb' }) {
 }
 
 // ── Layout bits ──
+const LOOK_PRESETS = [['espresso', 'Espresso light', ['#2b1a10', '#f8f4ee', '#a8460f']], ['paper', 'Warm paper', ['#efe6d8', '#ffffff', '#a8460f']], ['terra', 'Terracotta', ['#f7efe6', '#fbe3d3', '#b4501a']]];
+const LOOK_MODES = ['light', 'dark', 'auto'];
+const LOOK_LABEL = { light: 'Light', dark: 'Dark', auto: 'Auto' };
+function readLook(k, ok, d) { try { let v = localStorage.getItem(lsKey(k)); if (v) { try { v = JSON.parse(v); } catch {} if (ok.includes(v)) return v; } } catch {} return d; }
+function getLook() { return { mode: readLook('theme', ['auto', 'light', 'dark'], 'auto'), preset: readLook('preset', ['espresso', 'paper', 'terra'], 'espresso') }; }
+function setLook(mode, preset) {
+  try { localStorage.setItem(lsKey('theme'), JSON.stringify(mode)); localStorage.setItem(lsKey('preset'), JSON.stringify(preset)); } catch {}
+  if (window.applyTheme) window.applyTheme(mode, preset);
+  window.dispatchEvent(new Event('rolo-look'));
+}
+function useLook() {
+  const [look, setL] = useState(getLook);
+  useEffect(() => { const f = () => setL(getLook()); window.addEventListener('rolo-look', f); return () => window.removeEventListener('rolo-look', f); }, []);
+  return look;
+}
+const ICON_PROPS = { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true };
+const MODE_ICONS = {
+  light: <svg {...ICON_PROPS}><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4"/></svg>,
+  dark: <svg {...ICON_PROPS}><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>,
+  auto: <svg {...ICON_PROPS}><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v17" /><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor"/></svg>,
+};
+const PALETTE_ICON = <svg {...ICON_PROPS}><path d="M12 3a9 9 0 1 0 0 18c1.2 0 1.8-.8 1.8-1.7 0-1.3-1.2-1.6-1.2-2.8 0-1 .8-1.7 1.8-1.7H17a4 4 0 0 0 4-4C21 6.4 17 3 12 3z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7.5" r="1"/><circle cx="14.5" cy="7.5" r="1"/></svg>;
+function ThemeButtons() {
+  const { mode, preset } = useLook();
+  const next = LOOK_MODES[(LOOK_MODES.indexOf(mode) + 1) % LOOK_MODES.length];
+  return (
+    <div className="theme-btns">
+      <button className="hdr-icon" aria-label={`Appearance: ${LOOK_LABEL[mode]}. Tap for ${LOOK_LABEL[next]}`} title={LOOK_LABEL[mode]} onClick={() => { setLook(next, preset); }}>{MODE_ICONS[mode]}</button>
+      <button className="hdr-icon" aria-label="Choose a color style" onClick={() => window.dispatchEvent(new Event('rolo-palette'))}>{PALETTE_ICON}</button>
+    </div>
+  );
+}
+function PaletteSheet({ onClose }) {
+  const { mode, preset } = useLook();
+  return (
+    <Sheet title="Color style" onClose={onClose}>
+      <div className="presets">{LOOK_PRESETS.map(([k, l, sw]) => (
+        <button key={k} className={'preset' + (preset === k ? ' on' : '')} aria-pressed={preset === k} onClick={() => setLook(mode, k)}><span className="preset-sw">{sw.map((c) => <i key={c} style={{ background: c }} />)}</span>{l}</button>))}</div>
+      <p className="muted small">Light, Dark or Auto is the sun/moon button in the header. Dark mode uses one dark look for every style. Saved on this device.</p>
+    </Sheet>
+  );
+}
 function Header({ title, onBack, right, sub }) {
   return (
     <header className="topbar">
-      <div className="topbar-side">{onBack && <button className="icon-btn" onClick={onBack} aria-label="Back">‹ Back</button>}</div>
+      <div className="topbar-side">{onBack ? <button className="icon-btn" onClick={onBack} aria-label="Back">‹ Back</button> : <ThemeButtons />}</div>
       <div className="topbar-title"><h1>{title}</h1>{sub && <div className="sub">{sub}</div>}</div>
       <div className="topbar-side right">{right}</div>
     </header>

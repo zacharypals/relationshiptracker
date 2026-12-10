@@ -31,6 +31,8 @@ function App() {
   const [online, setOnline] = useState(typeof navigator === 'undefined' || navigator.onLine !== false);
   const [me, setMe] = useState(null);
   const [tab, setTab] = useState('people');
+  const [showPalette, setShowPalette] = useState(false);
+  useEffect(() => { const f = () => setShowPalette(true); window.addEventListener('rolo-palette', f); return () => window.removeEventListener('rolo-palette', f); }, []);
   const [stacks, setStacks] = useState({ people: [], review: [], map: [], groups: [], more: [] });
   const [mapFocus, setMapFocus] = useState(null);
   const savedTimer = useRef(null);
@@ -209,6 +211,7 @@ function App() {
           <nav className="tabbar">{TABS.map(([k, label]) => (
             <button key={k} className={tab === k ? 'on' : ''} onClick={() => { if (tab === k && stacks[k].length) { setStacks((s) => ({ ...s, [k]: [] })); } switchTab(k); }}><span className="ti">{TAB_ICONS[k]}</span><span>{label}{k === 'more' && waiting.length > 0 ? ' •' : ''}</span></button>))}</nav>
         )}
+        {showPalette && <PaletteSheet onClose={() => setShowPalette(false)} />}
         <ToastHost />
       </div>
     </DataCtx.Provider>

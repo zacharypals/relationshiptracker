@@ -437,25 +437,6 @@ function AssistantAccess() {
 }
 
 // ───────────── More ─────────────
-const PRESETS = [['espresso', 'Espresso light', ['#2b1a10', '#f8f4ee', '#a8460f']], ['paper', 'Warm paper', ['#efe6d8', '#ffffff', '#a8460f']], ['terra', 'Terracotta', ['#f7efe6', '#fbe3d3', '#b4501a']]];
-function readPref(k, ok, d) { try { let v = localStorage.getItem(lsKey(k)); if (v) { try { v = JSON.parse(v); } catch {} if (ok.includes(v)) return v; } } catch {} return d; }
-function AppearanceCard() {
-  const [mode, setMode] = useState(() => readPref('theme', ['auto', 'light', 'dark'], 'auto'));
-  const [preset, setPreset] = useState(() => readPref('preset', ['espresso', 'paper', 'terra'], 'espresso'));
-  const apply = (m, p) => {
-    setMode(m); setPreset(p);
-    try { localStorage.setItem(lsKey('theme'), JSON.stringify(m)); localStorage.setItem(lsKey('preset'), JSON.stringify(p)); } catch {}
-    if (window.applyTheme) window.applyTheme(m, p);
-  };
-  return (
-    <Section title="Appearance">
-      <div className="seg mode-seg">{[['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark']].map(([k, l]) => <button key={k} className={mode === k ? 'on' : ''} onClick={() => apply(k, preset)}>{l}</button>)}</div>
-      <div className="presets">{PRESETS.map(([k, l, sw]) => (
-        <button key={k} className={'preset' + (preset === k ? ' on' : '')} aria-pressed={preset === k} onClick={() => apply(mode, k)}><span className="preset-sw">{sw.map((c) => <i key={c} style={{ background: c }} />)}</span>{l}</button>))}</div>
-      <div className="muted small">Saved on this device. Dark mode uses one dark look for every style.</div>
-    </Section>
-  );
-}
 function MoreScreen() {
   const D = useData();
   const [busy, setBusy] = useState(false);
@@ -470,7 +451,6 @@ function MoreScreen() {
   const me = D.me, b = me && me.backup;
   return (
     <div className="screen"><Header title="More" />
-      <AppearanceCard />
       <Section title="Bring people in"><button className="btn" onClick={() => D.go({ name: 'import' })}>Import people{D.waiting.length ? ` (${D.waiting.length} waiting)` : ''}</button></Section>
       <AssistantAccess />
       <ImportHistory />

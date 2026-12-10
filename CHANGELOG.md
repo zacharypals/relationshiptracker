@@ -6,8 +6,11 @@ Versions use MAJOR.MINOR.PATCH. The app version lives in `package.json` (shown i
 - MAJOR: a change that needs data migration or breaks older devices.
 Bump the version in every commit that changes behavior, then add a line here.
 
+## App 0.7.1 (server 0.3.0)
+- Appearance controls moved to the header of the main screens (People, Study, Map, Groups, More): a sun/moon/half-circle button cycles Light → Dark → Auto, and a palette button next to it opens the color-style picker (Espresso light, Warm paper, Terracotta). The Appearance card in More is gone. Nothing else changed.
+
 ## App 0.7.0 (server 0.3.0)
-- New look, no functional changes. Three light styles — **Espresso light** (default), **Warm paper**, **Terracotta** — plus one dark look. Choose under More → Appearance: Auto / Light / Dark and the style. Saved per device and applied before the page paints.
+- New look, no functional changes. Three light styles — **Espresso light** (default), **Warm paper**, **Terracotta** — plus one dark look. Choose Light / Dark / Auto and the style (see 0.7.1 for where the controls are). Saved per device and applied before the page paints.
 - Rounder cards, pill buttons, chips and selects, terracotta tints, serif titles (Playfair Display) with DM Sans text (needs a connection the first time; falls back to system fonts offline).
 - Higher contrast: darker muted text, stronger borders, dark header and tab bar in Espresso light.
 - Outline icons in the tab bar; the Review tab is now called **Study**. Dividers between list rows removed.
