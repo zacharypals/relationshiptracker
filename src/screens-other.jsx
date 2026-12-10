@@ -4,7 +4,7 @@
 // Study: a setup screen (who, which cards, how many), then one card at a time, then a summary.
 // The running session is kept here so switching tabs and coming back does not lose it.
 const studyMemo = { session: null };
-const STUDY_DEFAULT = { who: ['everyone'], mode: 'due', count: 15, all: false, extra: false };
+const STUDY_DEFAULT = { who: ['everyone'], mode: 'due', count: 15, all: false, extra: true };
 
 function ReviewScreen({ only, title }) {
   const D = useData();
@@ -15,13 +15,13 @@ function ReviewScreen({ only, title }) {
   const defaultSize = (D.settings && D.settings.reviewSessionSize) || 15;
   const back = only ? D.back : null;
 
-  const start = (sel, limit, mode, extra = !!setup.extra) => {
+  const start = (sel, limit, mode, extra = setup.extra !== false) => {
     const people = studyPeople(sel, D.people, D.interactions, D.settings);
     const deck = buildDeck(D.people, D.reviews, { only: only ? new Set(only) : people, mode, limit, extra });
     before.current = {};
     setSession({ cards: deck.cards, idx: 0, shown: false, results: {}, setup: { sel, limit, mode, extra } });
   };
-  useEffect(() => { if (only && !session) start(['everyone'], defaultSize, 'due', false); }, []);
+  useEffect(() => { if (only && !session) start(['everyone'], defaultSize, 'due', true); }, []);
 
   if (!session) return <StudySetup setup={setup} setSetup={setSetup} start={start} />;
   const { cards, idx, shown, results } = session;
@@ -63,9 +63,10 @@ function ReviewScreen({ only, title }) {
   const face = <Photo id={photo && photo.id} variant="full" className="fc-photo" />;
   let front, backSide;
   if (card.type === 'face_to_name') {
+    const richBack = session.setup.extra === false;
     const job = [w.title || w.profession, w.company].filter(Boolean).join(' at '), met = [h.how, h.where].filter(Boolean).join(' · ');
     front = face;
-    backSide = <><h2>{fullName(p) || displayName(p)}</h2>{p.name && p.name.pronunciation && <div className="muted">say: {p.name.pronunciation}</div>}{p.headline && <div>{p.headline}</div>}{job && job !== p.headline && <div>{job}</div>}{met && met !== p.headline && <div className="muted">Met: {met}{h.when && fmtFuzzy(h.when) ? ' · ' + fmtFuzzy(h.when) : ''}</div>}{(p.memoryCues || []).slice(0, 3).map((c) => <div key={c.id} className="muted">{c.text}</div>)}</>;
+    backSide = <><h2>{fullName(p) || displayName(p)}</h2>{p.name && p.name.pronunciation && <div className="muted">say: {p.name.pronunciation}</div>}{p.headline && <div>{p.headline}</div>}{richBack && job && job !== p.headline && <div>{job}</div>}{richBack && met && met !== p.headline && <div className="muted">Met: {met}{h.when && fmtFuzzy(h.when) ? ' · ' + fmtFuzzy(h.when) : ''}</div>}{richBack && (p.memoryCues || []).slice(0, 3).map((c) => <div key={c.id} className="muted">{c.text}</div>)}</>;
   }
   else if (card.type === 'face_to_work') { front = face; backSide = <><h2>{[w.title || w.profession, w.company].filter(Boolean).join(' at ') || p.headline}</h2>{p.headline && (w.title || w.profession || w.company) && <div className="muted">{p.headline}</div>}<div className="muted">{displayName(p)}</div></>; }
   else if (card.type === 'face_to_how_met') { front = face; backSide = <><h2>{[h.how, h.where].filter(Boolean).join(' · ')}</h2>{h.when && fmtFuzzy(h.when) && <div className="muted">{fmtFuzzy(h.when)}</div>}<div className="muted">{displayName(p)}</div></>; }
@@ -101,7 +102,7 @@ function StudySetup({ setup, setSetup, start }) {
   const valid = new Set(tiles.map((t) => t[0]));
   const who = (setup.who || []).filter((k) => valid.has(k)); const sel = who.length ? who : ['everyone'];
   const mode = setup.mode === 'all' ? 'all' : 'due';
-  const extra = !!setup.extra;
+  const extra = setup.extra !== false;
   const countFor = (keys) => buildDeck(D.people, D.reviews, { only: studyPeople(keys, D.people, D.interactions, D.settings), mode, extra }).cards.length;
   const total = countFor(sel);
   const n = setup.all ? total : Math.max(1, Math.min(setup.count || 15, total || 1));
@@ -122,8 +123,8 @@ function StudySetup({ setup, setSetup, start }) {
           <div className="hint">“Due and new” skips cards you remembered recently.</div>
         </Section>
         <Section title="Card style">
-          <div className="seg"><button className={!extra ? 'on' : ''} onClick={() => setSetup({ ...setup, extra: false })}>One per person</button><button className={extra ? 'on' : ''} onClick={() => setSetup({ ...setup, extra: true })}>Extra questions</button></div>
-          <div className="hint">One per person: the photo, and the back shows name, job and how you met. Extra questions adds separate cards for job, how you met, and name-to-photo.</div>
+          <div className="seg"><button className={extra ? 'on' : ''} onClick={() => setSetup({ ...setup, extra: true })}>All question types</button><button className={!extra ? 'on' : ''} onClick={() => setSetup({ ...setup, extra: false })}>One per person</button></div>
+          <div className="hint">All question types: who is this, what do they do, how did you meet, and name-to-photo. One per person: a single photo card whose back shows everything.</div>
         </Section>
         <Section title="3. How many">
           <div className="count-row">

@@ -389,5 +389,6 @@ test('study: one card per person by default; extra questions are optional', () =
   const kinds = (extra) => L.cardsForPerson(p, extra).map((c) => c.type).sort();
   assert.deepEqual(kinds(false), ['face_to_name', 'thing_to_person']);
   assert.deepEqual(kinds(true), ['face_to_how_met', 'face_to_name', 'face_to_work', 'name_to_face', 'thing_to_person']);
+  assert.equal(L.buildDeck({ [p.id]: p }, {}, { mode: 'all' }).total, 5);   // default keeps every question type
   assert.equal(L.buildDeck({ [p.id]: p }, {}, { mode: 'all', extra: false }).total, 2);
 });
