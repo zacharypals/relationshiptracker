@@ -1,0 +1,41 @@
+// End-to-end smoke test: real built app in headless Chrome, talking to the real Worker code (fake D1/R2/Google).
+// Run:  node tests/smoke.mjs   (after node build.js)
+import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { makeD1, installFakeGoogle } from '../worker/test/d1shim.mjs';
+import worker from '../worker/src/index.js';
+const here = path.dirname(fileURLToPath(import.meta.url)), root = path.join(here, '..');
+const { chromium } = await import(pathToFileURL(['/opt/npm-tools/node_modules/playwright/index.mjs', path.join(root, 'node_modules/playwright/index.mjs')].find(fs.existsSync)).href);
+installFakeGoogle();
+const ORIGIN = 'http://localhost:8123';
+class R2 { constructor(){this.m=new Map();} async put(k,b){this.m.set(k,new Uint8Array(b));} async get(k){const v=this.m.get(k);return v?{body:v}:null;} async delete(k){for(const x of [].concat(k))this.m.delete(x);} }
+const env = { DB: makeD1(path.join(root,'worker/migrations')), PHOTOS: new R2(), ALLOWED_ORIGIN: ORIGIN, REDIRECT_URI: ORIGIN+'/oauth.html', GOOGLE_CLIENT_ID:'cid', GOOGLE_CLIENT_SECRET:'s', ALLOWED_EMAILS:'christine@example.com', TOKEN_ENC_KEY: Buffer.alloc(32,7).toString('base64') };
+const ex = await worker.fetch(new Request('https://api.test/auth/exchange',{method:'POST',headers:{Origin:ORIGIN,'Content-Type':'application/json'},body:JSON.stringify({code:'code:christine@example.com',redirect_uri:ORIGIN+'/oauth.html'})}),env).then(r=>r.json());
+const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.png':'image/png'};
+const srv = http.createServer((q,s)=>{ let p=q.url.split('?')[0]; if(p==='/')p='/index.html'; const f=path.join(root,p); if(!f.startsWith(root)||!fs.existsSync(f)){s.writeHead(404);return s.end();} s.writeHead(200,{'content-type':mime[path.extname(f)]||'text/plain'}); s.end(fs.readFileSync(f)); }).listen(8123);
+const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args:['--no-sandbox'] });
+const ctx = await browser.newContext({ viewport:{width:390,height:800}, serviceWorkers:'block', permissions:[] });
+const page = await ctx.newPage();
+const errors=[]; page.on('pageerror',e=>errors.push('pageerror: '+e.message)); page.on('console',m=>{ if(m.type()==='error') errors.push('console: '+m.text()); });
+await page.route('https://rolodex-api.REPLACE_ME.workers.dev/**', async (route)=>{
+  const r=route.request(); const u=new URL(r.url());
+  const res=await worker.fetch(new Request('https://api.test'+u.pathname+u.search,{method:r.method(),headers:{...r.headers(),origin:ORIGIN},body:r.postDataBuffer()||undefined}),env);
+  const buf=Buffer.from(await res.arrayBuffer()); const h=Object.fromEntries(res.headers.entries());
+  route.fulfill({status:res.status,headers:{...h,'access-control-allow-origin':ORIGIN,'access-control-allow-headers':'*','access-control-allow-methods':'*'},body:buf});
+});
+await page.addInitScript((t)=>{ if(!localStorage.getItem('rolo_session')){ localStorage.setItem('rolo_session',t.session_token); localStorage.setItem('rolo_profile',JSON.stringify({name:t.name||t.email,email:t.email})); } }, ex);
+const step=async(n,fn)=>{ try{ await fn(); console.log('ok  ',n);}catch(e){ console.log('FAIL',n,'-',e.message.split('\n')[0]); await page.screenshot({path:`/tmp/fail-${n.replace(/\W+/g,'_')}.png`}); } };
+await page.goto(ORIGIN+'/');
+await step('boots to People tab', async()=>{ await page.getByRole('button',{name:/People/}).first().waitFor({timeout:8000}); });
+await page.screenshot({path:'/tmp/s1-people.png'});
+await step('add a person', async()=>{
+  await page.getByText('+ Add',{exact:true}).click(); await page.waitForTimeout(400); await page.screenshot({path:'/tmp/s1b-edit.png'});
+  await page.getByLabel('First name').fill('Ada');
+  await page.getByText('Save',{exact:true}).first().click();
+  await page.getByText('Ada').first().waitFor({timeout:5000});
+});
+await page.screenshot({path:'/tmp/s2-person.png'});
+await step('persists after reload (synced)', async()=>{ await page.waitForTimeout(2500); await page.reload(); await page.getByText('Ada').first().waitFor({timeout:8000}); });
+for (const t of ['Review','Groups','More']) await step('tab '+t, async()=>{ await page.getByRole('button',{name:new RegExp(t)}).first().click(); await page.waitForTimeout(300); await page.screenshot({path:`/tmp/s-${t}.png`}); });
+console.log(errors.length? 'ERRORS:\n'+[...new Set(errors)].join('\n') : 'no page errors');
+await browser.close(); srv.close();

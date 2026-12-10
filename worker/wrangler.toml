@@ -1,0 +1,32 @@
+# Rolodex — API Worker (D1 storage + sign-in + photos in R2)
+# Secrets are NOT in this file. Set them once with:
+#   npx wrangler secret put GOOGLE_CLIENT_SECRET
+#   npx wrangler secret put TOKEN_ENC_KEY          (32 random bytes, base64:  openssl rand -base64 32)
+# Replace every REPLACE_ME below. See SETUP.md.
+
+name = "rolodex-api"
+main = "src/index.js"
+compatibility_date = "2025-09-01"
+
+[vars]
+# Origin of the GitHub Pages site (scheme + host only, no path).
+ALLOWED_ORIGIN = "https://REPLACE_ME.github.io"
+# Comma-separated; each must exactly match an "Authorized redirect URI" on the Google OAuth client.
+REDIRECT_URI = "https://REPLACE_ME.github.io/REPO_NAME/oauth.html"
+GOOGLE_CLIENT_ID = "REPLACE_ME.apps.googleusercontent.com"
+# Comma-separated. Each person gets a fully separate data space. Removing an email locks it out on the next request.
+ALLOWED_EMAILS = "christine@example.com,zachary@example.com"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "rolodex-db"
+database_id = "REPLACE_ME"
+migrations_dir = "migrations"
+
+# Photos. Create the bucket first:  npx wrangler r2 bucket create rolodex-photos
+[[r2_buckets]]
+binding = "PHOTOS"
+bucket_name = "rolodex-photos"
+
+[triggers]
+crons = ["0 10 * * *"]

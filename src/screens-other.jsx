@@ -1,0 +1,334 @@
+// Review (flashcards), groups, import from ChatGPT, and More (settings, backup, account).
+
+// ───────────── Review ─────────────
+function ReviewScreen({ only, title }) {
+  const D = useData();
+  const size = (D.settings && D.settings.reviewSessionSize) || 15;
+  const [deck, setDeck] = useState(null);
+  const [i, setI] = useState(0);
+  const [shown, setShown] = useState(false);
+  const [tally, setTally] = useState({ easy: 0, struggled: 0, forgot: 0 });
+  const build = (practice) => {
+    const onlySet = only ? new Set(only) : null;
+    const d = dueCards(D.people, practice ? {} : D.reviews, Date.now(), size, onlySet);
+    setDeck(d); setI(0); setShown(false); setTally({ easy: 0, struggled: 0, forgot: 0 });
+  };
+  useEffect(() => { build(false); }, []);   // build once; reviews saved during the session don't reshuffle it
+  if (!deck) return null;
+  const card = deck.cards[i];
+  const back = only ? D.back : null;
+  if (!card) {
+    const done = i > 0;
+    return (
+      <div className="screen"><Header title={title || 'Review'} onBack={back} />
+        <div className="empty">
+          {done ? <><h2>Nice work</h2><p>{tally.easy} easy · {tally.struggled} struggled · {tally.forgot} forgot</p></> :
+            deck.total === 0 ? <><h2>No cards yet</h2><p>Cards appear for people who have a photo and a name. Add photos to the people you want to remember.</p></> :
+              <><h2>All caught up</h2><p>Nothing is due right now. {deck.newCount} cards haven’t been tried yet.</p></>}
+          {deck.total > 0 && <div className="row center"><button className="btn" onClick={() => build(true)}>Practice anyway</button></div>}
+        </div>
+      </div>
+    );
+  }
+  const p = D.people[card.personId];
+  const thing = card.thingId && (p.memorableThings || []).find((t) => t.id === card.thingId);
+  const photo = primaryPhoto(p);
+  const answer = (result) => {
+    const prev = D.reviews[card.id];
+    D.recordReview(card, nextReview(prev, result));
+    setTally((t) => ({ ...t, [result]: t[result] + 1 }));
+    setI((n) => n + 1); setShown(false);
+  };
+  const h = p.howMet || {}, w = p.work || {};
+  const face = <Photo id={photo && photo.id} variant="full" className="card-photo" />;
+  let front, backSide;
+  if (card.type === 'face_to_name') { front = face; backSide = <><h2>{fullName(p) || displayName(p)}</h2>{p.name && p.name.pronunciation && <div className="muted">say: {p.name.pronunciation}</div>}{p.headline && <div>{p.headline}</div>}</>; }
+  else if (card.type === 'face_to_work') { front = face; backSide = <><h2>{[w.title || w.profession, w.company].filter(Boolean).join(' at ') || p.headline}</h2>{p.headline && <div className="muted">{p.headline}</div>}<div className="muted">{displayName(p)}</div></>; }
+  else if (card.type === 'face_to_how_met') { front = face; backSide = <><h2>{[h.how, h.where].filter(Boolean).join(' · ')}</h2>{h.when && fmtFuzzy(h.when) && <div className="muted">{fmtFuzzy(h.when)}</div>}<div className="muted">{displayName(p)}</div></>; }
+  else if (card.type === 'name_to_face') { front = <h2 className="bigname">{fullName(p)}</h2>; backSide = <>{face}{(p.memoryCues || []).map((c) => <div key={c.id} className="muted">{c.text}</div>)}</>; }
+  else { front = <PrivateBlur on={!!(thing && thing.private)}><h2 className="bigname">“{thing && thing.text}”</h2></PrivateBlur>; backSide = <>{face}<h2>{displayName(p)}</h2></>; }
+  return (
+    <div className="screen review">
+      <Header title={title || 'Review'} onBack={back} sub={`${i + 1} of ${deck.cards.length}`} />
+      <div className="flash">
+        <div className="flash-q">{CARD_LABELS[card.type]}</div>
+        <div className="flash-front">{front}</div>
+        {shown ? <div className="flash-back">{backSide}<button className="link" onClick={() => D.go({ name: 'person', id: p.id })}>Open profile</button></div> : <button className="btn big" onClick={() => setShown(true)}>Show answer</button>}
+      </div>
+      {shown && <div className="answers"><button className="btn danger ghost" onClick={() => answer('forgot')}>Forgot</button><button className="btn ghost" onClick={() => answer('struggled')}>Struggled</button><button className="btn" onClick={() => answer('easy')}>Easy</button></div>}
+    </div>
+  );
+}
+// Private items are shown blurred until tapped, because cards may be reviewed in public.
+function PrivateBlur({ on, children }) {
+  const [open, setOpen] = useState(false);
+  if (!on || open) return children;
+  return <div className="blur-wrap" onClick={() => setOpen(true)}><div className="blurred">{children}</div><div className="blur-hint">Private · tap to show</div></div>;
+}
+
+// ───────────── Groups ─────────────
+function GroupsScreen() {
+  const D = useData();
+  const [name, setName] = useState('');
+  const groups = Object.values(D.groups).filter((g) => !g.mergedInto).sort((a, b) => a.name.localeCompare(b.name));
+  const counts = useMemo(() => { const c = {}; Object.values(D.people).forEach((p) => (p.groupIds || []).forEach((g) => { c[g] = (c[g] || 0) + 1; })); return c; }, [D.people]);
+  const add = () => { const n = name.trim(); if (!n) return; const g = findGroup(D.groups, n) || D.saveGroup({ name: n }); setName(''); D.go({ name: 'group', id: g.id }); };
+  return (
+    <div className="screen"><Header title="Groups" sub="Classes, projects, venues, events, companies" />
+      <div className="row pad"><input value={name} onChange={(e) => setName(e.target.value)} placeholder="New group, e.g. Yoga people" onKeyDown={(e) => e.key === 'Enter' && add()} /><button className="btn small" onClick={add}>Add</button></div>
+      {groups.length === 0 ? <div className="empty"><p>Groups help you review everyone connected to a place or event before you go.</p></div> :
+        <ul className="rows">{groups.map((g) => <li key={g.id} onClick={() => D.go({ name: 'group', id: g.id })}><div className="rowtext"><div className="rn">{g.name}</div><div className="rs">{g.type || ''}{g.recurring ? ` · ${g.recurring}` : ''}</div></div><span className="count">{counts[g.id] || 0}</span></li>)}</ul>}
+    </div>
+  );
+}
+function GroupScreen({ id }) {
+  const D = useData();
+  const g = D.groups[id];
+  const [hideNames, setHideNames] = useState(false);
+  const [reveal, setReveal] = useState({});
+  const [editing, setEditing] = useState(false);
+  const [adding, setAdding] = useState(false);
+  if (!g) return <div className="screen"><Header title="Not found" onBack={D.back} /></div>;
+  const members = Object.values(D.people).filter((p) => !p.mergedInto && (p.groupIds || []).includes(id)).sort((a, b) => displayName(a).localeCompare(displayName(b)));
+  return (
+    <div className="screen"><Header title={g.name} onBack={D.back} right={<button className="btn small ghost" onClick={() => setEditing(true)}>Edit</button>} sub={[g.type, g.recurring, g.location].filter(Boolean).join(' · ')} />
+      {g.notes && <div className="pad muted prewrap">{g.notes}</div>}
+      <div className="row pad">
+        <button className="btn" onClick={() => D.go({ name: 'review', only: members.map((m) => m.id), title: g.name })} disabled={!members.length}>Quiz these faces</button>
+        <label className="inline"><input type="checkbox" checked={hideNames} onChange={(e) => { setHideNames(e.target.checked); setReveal({}); }} /> Hide names</label>
+        <button className="btn small ghost" onClick={() => setAdding(true)}>Add people</button>
+      </div>
+      {members.length === 0 ? <div className="empty"><p>No one in this group yet.</p></div> :
+        <div className="grid">{members.map((p) => (
+          <button key={p.id} className="tile" onClick={() => (hideNames && !reveal[p.id] ? setReveal((r) => ({ ...r, [p.id]: true })) : D.go({ name: 'person', id: p.id }))}>
+            <Avatar person={p} size="tile" />
+            <div className="tn">{hideNames && !reveal[p.id] ? 'Tap to reveal' : displayName(p)}</div>
+            {(!hideNames || reveal[p.id]) && p.headline && <div className="ts">{p.headline}</div>}
+          </button>))}</div>}
+      {editing && <GroupEditSheet g={g} onClose={() => setEditing(false)} />}
+      {adding && <AddMembersSheet g={g} onClose={() => setAdding(false)} />}
+    </div>
+  );
+}
+function GroupEditSheet({ g, onClose }) {
+  const D = useData();
+  const [d, setD] = useState({ name: g.name, type: g.type || '', aliases: (g.aliases || []).join(', '), notes: g.notes || '', location: g.location || '', recurring: g.recurring || '' });
+  const save = () => {
+    if (!d.name.trim()) return;
+    const doc = { ...g, name: d.name.trim(), aliases: d.aliases.split(',').map((s) => s.trim()).filter(Boolean), notes: d.notes, location: d.location, recurring: d.recurring };
+    if (d.type) doc.type = d.type; else delete doc.type;
+    D.saveGroup(doc); onClose();
+  };
+  const del = () => { if (!Confirm(`Delete the group “${g.name}”? The people stay; they just aren't in it any more.`)) return; D.deleteGroup(g.id); onClose(); D.back(); };
+  return (
+    <Sheet title="Edit group" onClose={onClose} footer={<><button className="btn danger ghost" onClick={del}>Delete</button><button className="btn" onClick={save}>Save</button></>}>
+      <Field label="Name"><input value={d.name} onChange={(e) => setD({ ...d, name: e.target.value })} /></Field>
+      <Field label="Kind (optional)"><select value={d.type} onChange={(e) => setD({ ...d, type: e.target.value })}><option value="">—</option>{['class', 'project', 'venue', 'event', 'company', 'other'].map((t) => <option key={t}>{t}</option>)}</select></Field>
+      <Field label="Other names (comma separated)" hint="Helps imports match “Comedy Dynamics Inc” to “Comedy Dynamics”."><input value={d.aliases} onChange={(e) => setD({ ...d, aliases: e.target.value })} /></Field>
+      <Field label="Where"><input value={d.location} onChange={(e) => setD({ ...d, location: e.target.value })} /></Field>
+      <Field label="How often"><input value={d.recurring} onChange={(e) => setD({ ...d, recurring: e.target.value })} placeholder="weekly, monthly…" /></Field>
+      <Field label="Notes"><textarea rows="3" value={d.notes} onChange={(e) => setD({ ...d, notes: e.target.value })} /></Field>
+    </Sheet>
+  );
+}
+function AddMembersSheet({ g, onClose }) {
+  const D = useData();
+  const [q, setQ] = useState('');
+  const list = searchPeople(D.people, D.groups, q).sort((a, b) => displayName(a).localeCompare(displayName(b)));
+  const toggle = (p) => { const has = (p.groupIds || []).includes(g.id); D.savePerson({ ...p, groupIds: has ? p.groupIds.filter((x) => x !== g.id) : [...(p.groupIds || []), g.id] }); };
+  return (
+    <Sheet title={`People in ${g.name}`} onClose={onClose} footer={<button className="btn" onClick={onClose}>Done</button>}>
+      <input type="search" placeholder="Search people" value={q} onChange={(e) => setQ(e.target.value)} />
+      <ul className="rows">{list.map((p) => <li key={p.id} onClick={() => toggle(p)}><Avatar person={p} size="sm" /><div className="rowtext"><div className="rn">{displayName(p)}</div></div><span className={'check' + ((p.groupIds || []).includes(g.id) ? ' on' : '')}>{(p.groupIds || []).includes(g.id) ? '✓' : ''}</span></li>)}</ul>
+    </Sheet>
+  );
+}
+
+// ───────────── Import from ChatGPT ─────────────
+function ImportScreen() {
+  const D = useData();
+  const [text, setText] = useState('');
+  const [err, setErr] = useState('');
+  const [plan, setPlan] = useState(null);
+  const [warns, setWarns] = useState([]);
+  const [dec, setDec] = useState({});
+  const [cands, setCands] = useState({});
+  const [dropped, setDropped] = useState({});   // ref → { 'list:index': true }
+  const [replace, setReplace] = useState({});   // ref → { path: true }
+  const [addAnyway, setAddAnyway] = useState({});
+  const [newTypes, setNewTypes] = useState({});
+  const check = () => {
+    const r = parseImport(text);
+    if (!r.ok) { setErr(r.error); setPlan(null); return; }
+    const w = [];
+    const pl = normalizeImport(r.data, (m) => w.push(m));
+    const c = {}, d = {};
+    pl.entries.forEach((e) => { c[e.ref] = matchCandidates(e, D.people); d[e.ref] = defaultDecision(e, c[e.ref]); if (d[e.ref].mode === 'ask') d[e.ref] = { mode: 'create', suggest: d[e.ref].personId }; });
+    setErr(''); setPlan(pl); setWarns(w.slice(0, 20)); setCands(c); setDec(d); setDropped({}); setReplace({}); setAddAnyway({}); setNewTypes({});
+  };
+  const setMode = (ref, mode, personId) => setDec((d) => ({ ...d, [ref]: { ...d[ref], mode, personId: personId || d[ref].personId || d[ref].suggest } }));
+  const unknownTypes = useMemo(() => {
+    if (!plan) return [];
+    const known = new Set(allTypes(D.settings).map((t) => t.id));
+    const labels = new Set();
+    plan.entries.forEach((e) => e.interactions.forEach((it) => { if (it.type === 'other' && it.otherLabel) labels.add(it.otherLabel); else if (!known.has(it.type) && it.type !== 'other') labels.add(it.otherLabel || it.type); }));
+    return [...labels];
+  }, [plan, D.settings]);
+  const decisionsFor = () => {
+    const out = {};
+    plan.entries.forEach((e) => { out[e.ref] = { ...dec[e.ref], dropItems: dropped[e.ref] || {}, replace: replace[e.ref] || {} }; });
+    return out;
+  };
+  const save = () => {
+    const names = Object.keys(addAnyway).filter((k) => addAnyway[k]);
+    const res = applyImport(plan, decisionsFor(), { people: D.people, groups: D.groups, interactions: D.interactions, settings: D.settings }, { addAnyway: names, newTypes: unknownTypes.filter((l) => newTypes[l]) });
+    D.applyImportResult(res);
+    toast(`Imported: ${res.counts.created} new, ${res.counts.updated} updated.`, () => D.undoImport(res.changeset.id));
+    setPlan(null); setText('');
+  };
+  const doneCount = plan ? plan.entries.filter((e) => dec[e.ref] && dec[e.ref].mode !== 'skip').length + Object.values(addAnyway).filter(Boolean).length : 0;
+  return (
+    <div className="screen"><Header title="Import from ChatGPT" onBack={D.back} />
+      {!plan ? (
+        <div className="pad">
+          <p className="muted">Paste the JSON ChatGPT gave you (use the code block’s copy button). Nothing is saved until you review it.</p>
+          <textarea rows="10" value={text} onChange={(e) => setText(e.target.value)} placeholder='{ "schema": "relationship-app-import", … }' />
+          {err && <div className="error">{err}</div>}
+          <div className="row"><button className="btn" onClick={check} disabled={!text.trim()}>Review</button></div>
+          <RosterBox />
+        </div>
+      ) : (
+        <div className="pad">
+          <h2>{plan.sourceLabel}</h2>
+          <p className="muted">{plan.entries.length} {plan.entries.length === 1 ? 'person' : 'people'}{plan.skipped.length ? `, ${plan.skipped.length} mentioned but not added` : ''}. Check each one, then save.</p>
+          {warns.length > 0 && <details className="warn"><summary>{warns.length} thing(s) were cleaned up</summary><ul>{warns.map((w, i) => <li key={i}>{w}</li>)}</ul></details>}
+          {plan.entries.map((e) => <ImportEntry key={e.ref} e={e} cands={cands[e.ref] || []} dec={dec[e.ref] || { mode: 'create' }} setMode={(m, pid) => setMode(e.ref, m, pid)}
+            dropped={dropped[e.ref] || {}} setDropped={(f) => setDropped((d) => ({ ...d, [e.ref]: f(d[e.ref] || {}) }))}
+            replace={replace[e.ref] || {}} setReplace={(f) => setReplace((d) => ({ ...d, [e.ref]: f(d[e.ref] || {}) }))} people={D.people} />)}
+          {plan.skipped.length > 0 && (
+            <Section title="Mentioned, not added"><ul className="plain">{plan.skipped.map((s) => <li key={s.name}><b>{s.name}</b> <span className="muted">{s.reason}</span>
+              <label className="inline"><input type="checkbox" checked={!!addAnyway[s.name]} onChange={(e) => setAddAnyway((a) => ({ ...a, [s.name]: e.target.checked }))} /> Add anyway</label></li>)}</ul></Section>
+          )}
+          {unknownTypes.length > 0 && <Section title="New kinds of interaction"><div className="muted">These didn’t match any type you have. Tick to create a type; otherwise they’re saved as “Other” with the name kept.</div>{unknownTypes.map((l) => <label key={l} className="inline"><input type="checkbox" checked={!!newTypes[l]} onChange={(e) => setNewTypes((n) => ({ ...n, [l]: e.target.checked }))} /> Create “{l}”</label>)}</Section>}
+          <div className="row center sticky"><button className="btn" onClick={save} disabled={!doneCount}>Save {doneCount} to my people</button><button className="btn ghost" onClick={() => setPlan(null)}>Back</button></div>
+        </div>
+      )}
+    </div>
+  );
+}
+function ImportEntry({ e, cands, dec, setMode, dropped, setDropped, replace, setReplace, people }) {
+  const f = e.fields;
+  const nm = [(f.name || {}).first, (f.name || {}).last].filter(Boolean).join(' ') || e.match.names[0] || 'Unnamed';
+  const target = dec.mode === 'update' ? people[dec.personId] : null;
+  const itemRows = (list, render) => (f[list] || []).map((x, i) => {
+    const off = dropped[`${list}:${i}`];
+    return <li key={list + i} className={(x.private ? 'priv ' : '') + (off ? 'off' : '')}><label className="inline"><input type="checkbox" checked={!off} onChange={(ev) => setDropped((d) => ({ ...d, [`${list}:${i}`]: !ev.target.checked }))} /> {render(x)}{x.private && <span className="badge">private — review</span>}</label></li>;
+  });
+  const clash = (path, label, newVal) => {
+    if (!target) return null;
+    const cur = path.split('.').reduce((o, k) => (o ? o[k] : undefined), target);
+    if (!cur || newVal === undefined || JSON.stringify(cur) === JSON.stringify(newVal)) return null;
+    const txt = (v) => (typeof v === 'object' ? fuzzyToText(v) || JSON.stringify(v) : v);
+    return <div className="clash">{label}: you have “{txt(cur)}”, import says “{txt(newVal)}”. <label className="inline"><input type="checkbox" checked={!!replace[path]} onChange={(ev) => setReplace((r) => ({ ...r, [path]: ev.target.checked }))} /> Replace</label></div>;
+  };
+  return (
+    <section className={'card import-entry' + (dec.mode === 'skip' ? ' off' : '')}>
+      <div className="card-head"><h3>{nm}</h3>
+        <select value={dec.mode} onChange={(ev) => setMode(ev.target.value)}><option value="create">Add as new</option>{(target || cands.length > 0) && <option value="update">Update existing</option>}<option value="skip">Skip</option></select></div>
+      {dec.mode !== 'skip' && cands.length > 0 && (
+        <div className="matchbox">{dec.mode === 'update' ? 'Updating:' : 'Possible match:'} <select value={dec.personId || dec.suggest || cands[0].person.id} onChange={(ev) => setMode('update', ev.target.value)}>{cands.map((c) => <option key={c.person.id} value={c.person.id}>{displayName(c.person)} — {c.why}</option>)}</select></div>
+      )}
+      {f.headline && <div><b>{f.headline}</b></div>}
+      {clash('headline', 'Headline', f.headline)}
+      {f.work && <div>{[f.work.title || f.work.profession, f.work.company].filter(Boolean).join(' at ')}</div>}
+      {f.work && clash('work.profession', 'Profession', f.work.profession)}
+      {f.work && clash('work.company', 'Company', f.work.company)}
+      {f.howMet && <div className="muted">Met: {[f.howMet.how, f.howMet.where].filter(Boolean).join(' · ')}{f.howMet.when && fmtFuzzy(f.howMet.when) ? ' · ' + fmtFuzzy(f.howMet.when) : ''}</div>}
+      <ul className="plain">
+        {itemRows('projects', (x) => <>{x.title}{x.role ? ` — ${x.role}` : ''}</>)}
+        {itemRows('memoryCues', (x) => <>👁 {x.text}</>)}
+        {itemRows('memorableThings', (x) => <>{x.kind}: {x.text}</>)}
+        {itemRows('workingOn', (x) => <>Working on: {x.text}</>)}
+        {itemRows('memorableConversations', (x) => <>Talked: {x.text}</>)}
+        {itemRows('connections', (x) => <>Knows {x.name}{x.relationship ? ` (${x.relationship})` : ''}</>)}
+        {itemRows('reconnectIdeas', (x) => <>Reconnect: {x.text}</>)}
+      </ul>
+      {(f.interests || f.tags || f.groups) && <div className="chips">{[...(f.interests || []), ...(f.tags || []), ...(f.groups || []).map((g) => '◎ ' + g)].map((t) => <Chip key={t}>{t}</Chip>)}</div>}
+      {f.stayConnected && <div className="badge ok">Stay connected</div>}
+      {f.notes && <div className="muted prewrap">{f.notes}</div>}
+      {e.interactions.length > 0 && <div className="muted"><b>Interactions:</b>{e.interactions.map((it, i) => <div key={i}>{it.type}{it.otherLabel ? ` (${it.otherLabel})` : ''} · {fmtFuzzy(it.when) || 'date unknown'}{it.private ? ' · private' : ''} — {it.note}</div>)}</div>}
+      {e.uncertain.length > 0 && <div className="uncertain">Not sure about: {e.uncertain.map((u) => `${u.field} (${u.note})`).join('; ')}</div>}
+    </section>
+  );
+}
+function RosterBox() {
+  const D = useData();
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(JSON.stringify(buildRoster(D.people, D.groups, D.settings))); toast('Roster copied. Paste it into ChatGPT before the import request.'); }
+    catch { toast("Couldn't copy. Try again."); }
+  };
+  return <div className="card"><h3>Updating people you already have?</h3><p className="muted">Copy a short roster (names, headlines, handles, groups — never private items or notes) and paste it into ChatGPT first, so it updates people instead of making duplicates.</p><button className="btn ghost" onClick={copy}>Copy roster</button></div>;
+}
+function ImportHistory() {
+  const D = useData();
+  const list = Object.values(D.changesets).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+  if (!list.length) return null;
+  return (
+    <Section title="Past imports"><ul className="plain">{list.map((c) => (
+      <li key={c.id}><b>{c.sourceLabel || 'Import'}</b> <span className="muted">{c.createdAt.slice(0, 10)} · {c.counts ? `${c.counts.created} new, ${c.counts.updated} updated` : ''}{c.undone ? ' · undone' : ''}{c.pruned ? ' · too old to undo' : ''}</span>
+        {!c.undone && !c.pruned && <button className="link" onClick={() => { if (Confirm('Undo this import? New people from it are removed; fields you changed since then are left alone.')) D.undoImport(c.id); }}>Undo</button>}</li>))}</ul></Section>
+  );
+}
+
+// ───────────── More ─────────────
+function MoreScreen() {
+  const D = useData();
+  const [busy, setBusy] = useState(false);
+  const [report, setReport] = useState(null);
+  useEffect(() => { Sync.localReport().then(setReport).catch(() => {}); }, [D.people]);
+  const backup = async () => {
+    setBusy(true);
+    try { const r = await api('/api/backup', { method: 'POST' }); toast(r.status === 'ok' ? 'Backed up to your Google Drive.' : r.status === 'skipped_empty' ? 'Nothing to back up yet.' : (r.error || 'Backup problem')); D.refreshMe(); }
+    catch (e) { toast(e.code === 'too_soon' ? 'Just backed up — try again in a moment.' : (e.message || 'Backup failed')); }
+    setBusy(false);
+  };
+  const me = D.me, b = me && me.backup;
+  return (
+    <div className="screen"><Header title="More" />
+      <Section title="Bring people in"><button className="btn" onClick={() => D.go({ name: 'import' })}>Import from ChatGPT</button></Section>
+      <ImportHistory />
+      <Section title="Interaction types" right={<button className="link" onClick={() => D.go({ name: 'types' })}>Edit</button>}><div className="chips">{allTypes(D.settings).filter((t) => !t.hidden).map((t) => <Chip key={t.id}>{t.label}{t.passive ? ' (passive)' : ''}</Chip>)}</div></Section>
+      <Section title="Reviewing"><Field label="Cards per session"><select value={(D.settings && D.settings.reviewSessionSize) || 15} onChange={(e) => D.saveSettings({ ...D.settings, id: 'main', reviewSessionSize: +e.target.value })}>{[5, 10, 15, 25, 40].map((n) => <option key={n}>{n}</option>)}</select></Field></Section>
+      <Section title="Sync & backup">
+        <div>{Sync.pendingCount() ? `${Sync.pendingCount()} change(s) waiting to upload.` : 'Everything is saved.'}{Photos.pending() ? ` ${Photos.pending()} photo(s) waiting to upload.` : ''}</div>
+        <div className="muted">{b ? `Last Drive backup: ${new Date(b.at).toLocaleString()} — ${b.status}${b.error ? ' (' + b.error + ')' : ''}` : 'No Drive backup yet. It runs nightly.'}</div>
+        {me && me.drive_ok === false && <div className="error">Google Drive access wasn’t granted. Sign out and in again and allow Drive to enable backups.</div>}
+        <div className="muted small">Backups contain people and notes, not photos.</div>
+        <div className="row"><button className="btn ghost" onClick={backup} disabled={busy}>Back up to Drive now</button><button className="btn ghost" onClick={() => { Sync.pull(); Sync.flush({ manual: true }); Photos.upload(); }}>Sync now</button></div>
+        {report && <div className="muted small">This device: {(report.total / 1048576).toFixed(1)} MB in browser storage · {report.persisted === true ? 'kept safe from automatic cleanup' : report.persisted === false ? 'the browser may clear this data if it runs low on space' : ''}</div>}
+      </Section>
+      <Section title="Account"><div>{me ? me.email : getSavedEmail()}</div><button className="btn ghost" onClick={D.signOut}>Sign out</button><div className="muted small">App {APP_VERSION}{me ? ` · server ${me.worker_version}` : ''}</div></Section>
+    </div>
+  );
+}
+function TypesScreen() {
+  const D = useData();
+  const types = allTypes(D.settings);
+  const [label, setLabel] = useState('');
+  const update = (id, patch) => D.saveSettings({ ...D.settings, id: 'main', interactionTypes: allTypes(D.settings).map((t) => (t.id === id ? { ...t, ...patch } : t)) });
+  const add = () => { const l = label.trim(); if (!l) return; D.saveSettings({ ...D.settings, id: 'main', interactionTypes: [...allTypes(D.settings), { id: newTypeId(), label: l, defaultInitiator: 'me', defaultTwoWay: false, passive: false, builtIn: false, hidden: false, order: types.length + 1 }] }); setLabel(''); };
+  return (
+    <div className="screen"><Header title="Interaction types" onBack={D.back} />
+      <p className="pad muted">Types are never deleted (so history keeps its meaning); hide the ones you don’t use. “Passive” types (likes, follows) never count as reaching out.</p>
+      <div className="row pad"><input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="New type, e.g. WhatsApp DM" onKeyDown={(e) => e.key === 'Enter' && add()} /><button className="btn small" onClick={add}>Add</button></div>
+      <ul className="rows static">{types.map((t) => (
+        <li key={t.id} className={t.hidden ? 'off' : ''}>
+          <input className="grow" value={t.label} onChange={(e) => update(t.id, { label: e.target.value })} />
+          <select value={t.defaultInitiator || 'me'} onChange={(e) => update(t.id, { defaultInitiator: e.target.value })}><option value="me">I reach out</option><option value="them">They do</option><option value="mutual">Together</option></select>
+          <label className="inline"><input type="checkbox" checked={!!t.defaultTwoWay} onChange={(e) => update(t.id, { defaultTwoWay: e.target.checked })} /> two-way</label>
+          <label className="inline"><input type="checkbox" checked={!!t.passive} onChange={(e) => update(t.id, { passive: e.target.checked })} /> passive</label>
+          <button className="link" onClick={() => update(t.id, { hidden: !t.hidden })}>{t.hidden ? 'Show' : 'Hide'}</button>
+        </li>))}</ul>
+    </div>
+  );
+}

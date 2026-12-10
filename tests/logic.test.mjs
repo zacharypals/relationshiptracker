@@ -1,0 +1,293 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { L } from './load.mjs';
+
+const T = (iso) => Date.parse(iso);
+
+test('ids have the documented prefixes and are unlikely to collide', () => {
+  assert.match(L.newId('p_'), /^p_[a-z0-9]{12}$/);
+  assert.match(L.newPhotoId(), /^ph_[a-z0-9]{12}$/);
+  assert.match(L.newTypeId(), /^t_[a-z0-9]{8}$/);
+  assert.equal(new Set(Array.from({ length: 2000 }, () => L.newId('p_'))).size, 2000);
+});
+
+test('fuzzy dates: start of period, formatting, unknown never counts', () => {
+  assert.equal(L.fuzzyStart({ value: '2024-03', precision: 'month' }), new Date(2024, 2, 1).getTime());
+  assert.equal(L.fuzzyStart({ value: '2024', precision: 'year' }), new Date(2024, 0, 1).getTime());
+  assert.equal(L.fuzzyStart({ value: '2024-03-15', precision: 'day' }), new Date(2024, 2, 15).getTime());
+  assert.equal(L.fuzzyStart({ precision: 'unknown', text: 'summer' }), null);
+  assert.equal(L.fuzzyStart({ value: '2024-03', precision: 'day' }), null);   // value doesn't match precision
+  assert.equal(L.fmtFuzzy({ value: '2024-03', precision: 'month' }), 'Mar 2024');
+  assert.equal(L.fmtFuzzy({ value: '2024-03-15', precision: 'day' }), 'Mar 15, 2024');
+  assert.equal(L.fmtFuzzy({ precision: 'unknown', text: 'last summer' }), 'last summer');
+  assert.equal(L.agoText(T('2026-12-09'), T('2026-12-10')), 'yesterday');
+  assert.equal(L.agoText(T('2026-11-01'), T('2026-12-10')), '5 weeks ago');
+});
+
+test('display names fall back sensibly; unknown names never show "undefined"', () => {
+  assert.equal(L.displayName({ name: { first: 'Anna', last: 'Reyes' } }), 'Anna Reyes');
+  assert.equal(L.displayName({ name: { nickname: 'Annie' } }), 'Annie');
+  assert.equal(L.displayName({ headline: 'Photographer at Comics Unleashed' }), 'Photographer at Comics Unleashed');
+  assert.equal(L.displayName({ nameUnknown: true }), 'Name unknown');
+  assert.equal(L.initials({ name: { first: 'Anna', last: 'Reyes' } }), 'AR');
+});
+
+test('search: every word must match, names rank first, group names are joined at query time', () => {
+  const g = { g_1: { id: 'g_1', name: 'Yoga people' } };
+  const a = L.newPerson({ name: { first: 'Anna', last: 'Reyes' }, headline: 'Comedian', groupIds: ['g_1'] });
+  const b = L.newPerson({ name: { first: 'Ben', last: 'Cole' }, notes: 'Anna introduced us', headline: 'Photographer' });
+  const people = { [a.id]: a, [b.id]: b };
+  assert.deepEqual(L.searchPeople(people, g, 'anna').map((p) => p.id), [a.id, b.id]);   // name hit before notes hit
+  assert.deepEqual(L.searchPeople(people, g, 'anna photographer').map((p) => p.id), [b.id]);
+  assert.deepEqual(L.searchPeople(people, g, 'yoga').map((p) => p.id), [a.id]);
+  assert.ok(!a.search_text.includes('yoga'), 'group names are not baked into search_text');
+  assert.equal(L.searchPeople(people, g, '').length, 2);
+  assert.equal(L.searchPeople(people, g, 'zzz').length, 0);
+});
+
+test('last contact: computed from the log; passive and unknown-date interactions never count; initiator and two-way tracked separately', () => {
+  const mk = (typeId, initiator, twoWay, when) => ({ id: L.newId('i_'), personId: 'p_1', typeId, initiator, twoWay, when });
+  const list = [
+    mk('instagram_dm', 'me', false, { value: '2026-10-01', precision: 'day' }),
+    mk('in_person', 'mutual', true, { value: '2026-11', precision: 'month' }),
+    mk('liked_post', 'me', false, { value: '2026-12-01', precision: 'day' }),
+    mk('text', 'them', true, { value: '2026-09-15', precision: 'day' }),
+    mk('phone_call', 'me', true, { precision: 'unknown', text: 'sometime' }),
+  ];
+  const c = L.lastContact(list, {});
+  assert.equal(c.outreach.when.value, '2026-10-01');   // the passive like on 12-01 and the undated call don't count
+  assert.equal(c.twoWay.when.value, '2026-11');
+  assert.equal(c.passive.when.value, '2026-12-01');
+  // Changing a type's passive flag changes how past interactions count
+  const settings = { interactionTypes: [{ id: 'liked_post', label: 'Liked', passive: false, order: 1 }] };
+  assert.equal(L.lastContact(list, settings).outreach.when.value, '2026-12-01');
+  // A type missing from settings falls back to the built-in default, and an unknown id is treated as Other
+  assert.equal(L.typeById({}, 'viewed_story').passive, true);
+  assert.equal(L.typeById({}, 'zzz').label, 'Other');
+  assert.equal(L.typeLabel({}, { typeId: 'other', otherLabel: 'WhatsApp' }), 'WhatsApp');
+  assert.deepEqual(L.lastContact([], {}), { outreach: null, twoWay: null, passive: null });
+});
+
+test('flashcards exist only when their inputs do; private things are included', () => {
+  const noPhoto = L.newPerson({ name: { first: 'Zed' }, headline: 'Poet', memorableThings: [{ id: 'm1', kind: 'joke', text: 'Voicemail bit', private: true }] });
+  assert.deepEqual(L.cardsForPerson(noPhoto).map((c) => c.type), ['thing_to_person']);
+  const full = L.newPerson({
+    name: { first: 'Anna' }, headline: 'Comedian', photos: [{ id: 'ph_aaaaaa', isPrimary: true }],
+    howMet: { where: 'Comics Unleashed' }, memorableThings: [{ id: 'm1', kind: 'joke', text: 'x' }],
+  });
+  assert.deepEqual(L.cardsForPerson(full).map((c) => c.type).sort(), ['face_to_how_met', 'face_to_name', 'face_to_work', 'name_to_face', 'thing_to_person']);
+  assert.equal(L.cardsForPerson({ ...full, mergedInto: 'p_x' }).length, 0);
+  const photoOnly = L.newPerson({ photos: [{ id: 'ph_bbbbbb' }], headline: 'Someone' });
+  assert.equal(L.cardsForPerson(photoOnly).length, 1);   // placeholder person: no name → just "what do they do?"
+  assert.equal(L.cardsForPerson(photoOnly)[0].type, 'face_to_work');
+});
+
+test('review schedule: easy climbs the ladder, struggled repeats, forgot restarts; due cards come before new ones', () => {
+  const t0 = T('2026-12-10T00:00:00Z');
+  let s = L.nextReview(null, 'easy', t0);
+  assert.equal(s.intervalDays, 1);
+  s = L.nextReview(s, 'easy', t0); assert.equal(s.intervalDays, 3);
+  s = L.nextReview(s, 'easy', t0); assert.equal(s.intervalDays, 7);
+  s = L.nextReview(s, 'struggled', t0); assert.equal(s.intervalDays, 7);
+  s = L.nextReview(s, 'forgot', t0); assert.equal(s.intervalDays, 1); assert.equal(s.lapses, 1);
+  for (let i = 0; i < 12; i++) s = L.nextReview(s, 'easy', t0);
+  assert.equal(s.intervalDays, 120);   // capped
+  assert.equal(Date.parse(s.due), t0 + 120 * 86400000);
+  const a = L.newPerson({ name: { first: 'A' }, photos: [{ id: 'ph_aaaaaa' }] });
+  const b = L.newPerson({ name: { first: 'B' }, photos: [{ id: 'ph_bbbbbb' }] });
+  const people = { [a.id]: a, [b.id]: b };
+  const reviews = { [`${a.id}:face_to_name`]: { due: new Date(t0 - 86400000).toISOString() }, [`${a.id}:name_to_face`]: { due: new Date(t0 + 86400000).toISOString() } };
+  const d = L.dueCards(people, reviews, t0, 10);
+  assert.equal(d.cards[0].id, `${a.id}:face_to_name`);          // due first
+  assert.equal(d.cards.length, 3); assert.equal(d.dueCount, 1);  // + B's two new cards; A's name_to_face isn't due yet
+  assert.equal(L.dueCards(people, reviews, t0, 1).cards.length, 1);
+  assert.equal(L.dueCards(people, reviews, t0, 10, new Set([b.id])).cards.every((c) => c.personId === b.id), true);
+});
+
+// ───────── Import ─────────
+const ZACH_RUN = `{
+  "schema": "relationship-app-import", "version": 1, "sourceLabel": "Journal 2026-12-09",
+  "people": [ { "ref": "tmp-2", "action": "create", "match": { "names": ["Pippa"], "hint": "Dance" },
+    "fields": { "name": { "first": "Pippa" }, "source": { "note": "Mentioned in the writer's schedule" } }, "source": { "note": "Journal" } } ],
+  "skipped": [ { "name": "Mom", "reason": "Only mentioned as someone to call" } ] }`;
+
+test('import text cleanup: code fences, backslash escapes and HTML entities from copying a rendered chat', () => {
+  const messy = '```json\n{ "schema": "relationship-app-import", "version": 1, "people": \\[ { "ref": "t1", "interactions": \\[ { "type": "in\\_person",&#x20;"initiator": "me" } \\] } \\] }\n```';
+  const r = L.parseImport(messy);
+  assert.equal(r.ok, true, r.error);
+  assert.equal(r.data.people[0].interactions[0].type, 'in_person');
+  assert.equal(L.parseImport('hello').ok, false);
+  assert.equal(L.parseImport('').ok, false);
+  assert.equal(L.parseImport('{"schema":"other"}').ok, false);
+  assert.match(L.parseImport('{ "schema": "relationship-app-import", "people": [ ').error, /valid JSON/);
+});
+
+test('normalize: placeholders, "unknown" dates, bad precision, non-true stayConnected and empty values are scrubbed', () => {
+  const warns = [];
+  const raw = {
+    schema: 'relationship-app-import', sourceLabel: 'x', people: [{
+      ref: 'tmp-1', action: 'create', match: { names: ['Anna Reyes', 'Unknown'], handles: ['@annareyes'] },
+      fields: {
+        name: { first: 'Anna', last: 'N/A', nickname: '' }, headline: 'unknown', work: { profession: 'Comedian', company: 'none' },
+        howMet: { where: 'Comics Unleashed', when: { value: 'unknown', precision: 'unknown', text: 'last summer' } },
+        stayConnected: false, interests: ['horror', 'unknown'], workingOn: [{ text: 'January showcase', when: { value: '2027-01-15', precision: 'month' }, private: true }],
+        memorableThings: [{ kind: 'weird', text: 'her mom joke' }], memoryCues: [{ text: 'red hair', kind: 'visual' }, { text: 'n/a' }],
+      },
+      interactions: [
+        { type: 'in_person', initiator: 'me', twoWay: true, when: { value: '2026-12-08', precision: 'day' }, note: 'Ran into her', private: true },
+        { type: 'text', initiator: 'unknown', twoWay: false, when: { value: 'unknown', precision: 'unknown' }, note: '' },
+      ],
+    }],
+    skipped: [{ name: 'Mom', reason: 'only a plan' }, { name: 'Unknown', reason: 'x' }],
+  };
+  const plan = L.normalizeImport(raw, (w) => warns.push(w));
+  const e = plan.entries[0];
+  assert.deepEqual(e.match.names, ['Anna Reyes']);
+  assert.deepEqual(e.fields.name, { first: 'Anna' });
+  assert.equal(e.fields.headline, undefined);
+  assert.deepEqual(e.fields.work, { profession: 'Comedian' });
+  assert.deepEqual(e.fields.howMet.when, { precision: 'unknown', text: 'last summer' });   // no `value` when unknown
+  assert.equal(e.fields.stayConnected, undefined);
+  assert.deepEqual(e.fields.interests, ['horror']);
+  assert.equal(e.fields.workingOn[0].when.text, '2027-01-15');   // 2027-01-15 doesn't fit "month": demoted to text
+  assert.equal(e.fields.workingOn[0].when.precision, 'unknown');
+  assert.equal(e.fields.workingOn[0].private, true);
+  assert.equal(e.fields.memorableThings[0].kind, 'other');
+  assert.deepEqual(e.fields.memoryCues, [{ text: 'red hair', kind: 'visual' }]);
+  assert.equal(e.interactions.length, 1);                   // the empty text with unknown date is dropped
+  assert.equal(e.interactions[0].private, true);
+  assert.deepEqual(plan.skipped, [{ name: 'Mom', reason: 'only a plan' }]);
+  assert.ok(warns.length > 0);
+});
+
+test('matching: id, handle and full name are strong; same first name only asks; unrelated people are not suggested', () => {
+  const anna = L.newPerson({ name: { first: 'Anna', last: 'Reyes' }, contact: { handles: [{ platform: 'instagram', handle: '@annareyes' }] } });
+  const annB = L.newPerson({ name: { first: 'Anna', last: 'Bell' } });
+  const ben = L.newPerson({ name: { first: 'Ben' } });
+  const people = { [anna.id]: anna, [annB.id]: annB, [ben.id]: ben };
+  const entry = (m, f = {}) => ({ ref: 't', action: 'create', match: { existingId: '', names: [], handles: [], company: '', hint: '', ...m }, fields: f, interactions: [], uncertain: [] });
+  const byHandle = L.matchCandidates(entry({ handles: ['https://instagram.com/annareyes/'] }), people);
+  assert.equal(byHandle[0].person.id, anna.id);
+  assert.equal(L.defaultDecision(entry({ handles: ['@annareyes'] }), L.matchCandidates(entry({ handles: ['@annareyes'] }), people)).mode, 'update');
+  const full = L.matchCandidates(entry({ names: ['Anna Reyes'] }), people);
+  assert.equal(full[0].person.id, anna.id);
+  const first = L.matchCandidates(entry({ names: ['Anna'] }), people);
+  assert.equal(first.length, 2);                                            // both Annas are suggested…
+  assert.equal(L.defaultDecision(entry({ names: ['Anna'] }), first).mode, 'create');   // …but a bare first name is never auto-matched
+  assert.equal(L.matchCandidates(entry({ names: ['Zed'] }), people).length, 0);
+  const byId = L.matchCandidates(entry({ existingId: ben.id, names: ['Someone Else'] }), people);
+  assert.equal(L.defaultDecision(entry({ existingId: ben.id }), byId).mode, 'update');
+});
+
+function planFrom(obj) { return L.normalizeImport({ schema: 'relationship-app-import', sourceLabel: 'Journal', ...obj }); }
+const ctx0 = () => ({ people: {}, groups: {}, interactions: {}, settings: {} });
+
+test('apply: create person with groups, interactions and provenance; changeset records everything created', () => {
+  const plan = planFrom({
+    people: [{
+      ref: 'tmp-1', action: 'create', match: { names: ['Anna Reyes'] },
+      fields: { name: { first: 'Anna', last: 'Reyes' }, headline: 'Comedian', groups: ['Comics Unleashed'], workingOn: [{ text: 'Her sister is ill', private: true }], memoryCues: [{ text: 'red hair', kind: 'visual' }] },
+      interactions: [{ type: 'whatsapp', otherLabel: 'WhatsApp', initiator: 'me', twoWay: true, when: { value: '2026-12-08', precision: 'day' }, note: 'Chatted', private: true }],
+      uncertain: [{ field: 'howMet.when', note: 'vague' }], source: { note: 'Journal' },
+    }],
+    groups: [{ name: 'Comics Unleashed', type: 'event', recurring: 'monthly' }],
+  });
+  const r = L.applyImport(plan, {}, ctx0());
+  const p = Object.values(r.people)[0];
+  assert.equal(p.name.full, undefined); assert.equal(L.displayName(p), 'Anna Reyes');
+  assert.equal(p.workingOn[0].private, true); assert.ok(p.workingOn[0].id);
+  assert.equal(p.source.kind, 'chatgpt_import'); assert.equal(p.source.changesetId, r.changeset.id);
+  assert.equal(p.flags[0].field, 'howMet.when'); assert.equal(p.flags[0].resolved, false);
+  assert.ok(p.search_text.includes('anna'));
+  const g = Object.values(r.groups)[0];
+  assert.equal(g.name, 'Comics Unleashed'); assert.equal(g.type, 'event'); assert.deepEqual(p.groupIds, [g.id]);
+  const i = Object.values(r.interactions)[0];
+  assert.equal(i.personId, p.id); assert.equal(i.typeId, 'other'); assert.equal(i.otherLabel, 'WhatsApp'); assert.equal(i.private, true);
+  assert.equal(r.changeset.changes.length, 3);
+  assert.deepEqual(r.counts, { created: 1, updated: 0, skipped: 0 });
+});
+
+test('apply: "create WhatsApp type" moves those interactions to the new type, and settings get it', () => {
+  const plan = planFrom({ people: [{ ref: 't', fields: { name: { first: 'A' }, headline: 'x' }, interactions: [{ type: 'other', otherLabel: 'WhatsApp', initiator: 'me', twoWay: false, when: { value: '2026-12-01', precision: 'day' }, note: 'hi' }] }] });
+  const r = L.applyImport(plan, {}, ctx0(), { newTypes: ['WhatsApp'] });
+  const t = r.settings.interactionTypes.find((x) => x.label === 'WhatsApp');
+  assert.match(t.id, /^t_/); assert.equal(Object.values(r.interactions)[0].typeId, t.id);
+  assert.equal(r.settings.interactionTypes.length, DEFAULT_COUNT());
+  function DEFAULT_COUNT() { return L.DEFAULT_INTERACTION_TYPES.length + 1; }
+});
+
+test('apply: updating never overwrites a non-empty field unless chosen; lists append without duplicates; undo restores only untouched fields', () => {
+  const existing = L.newPerson({ name: { first: 'Anna', last: 'Reyes' }, headline: 'Comedian', work: { profession: 'Comedian' }, interests: ['horror'], memoryCues: [{ id: 'c1', text: 'Red hair', kind: 'visual' }] });
+  const ctx = { ...ctx0(), people: { [existing.id]: existing } };
+  const plan = planFrom({ people: [{ ref: 't', action: 'update', match: { existingId: existing.id }, fields: {
+    headline: 'Producer', work: { profession: 'Producer', company: 'Westbridge' }, interests: ['Horror', 'baking'], memoryCues: [{ text: 'red hair', kind: 'visual' }, { text: 'denim jacket', kind: 'visual' }] } }] });
+  let r = L.applyImport(plan, { t: { mode: 'update', personId: existing.id } }, ctx);
+  let p = r.people[existing.id];
+  assert.equal(p.headline, 'Comedian');                     // kept
+  assert.equal(p.work.profession, 'Comedian'); assert.equal(p.work.company, 'Westbridge');   // empty field filled
+  assert.deepEqual(p.interests, ['horror', 'baking']);       // "Horror" is a duplicate
+  assert.deepEqual(p.memoryCues.map((c) => c.text), ['Red hair', 'denim jacket']);
+  // choosing "replace" for one field
+  r = L.applyImport(plan, { t: { mode: 'update', personId: existing.id, replace: { headline: true } } }, ctx);
+  assert.equal(r.people[existing.id].headline, 'Producer');
+  // undo, with a later edit to one of the changed fields
+  const csDoc = r.changeset;
+  const edited = { ...r.people[existing.id], work: { ...r.people[existing.id].work, company: 'Edited later' } };
+  const u = L.undoChangeset(csDoc, { people: { [existing.id]: edited }, interactions: {}, groups: {} });
+  const back = u.people[existing.id];
+  assert.equal(back.headline, 'Comedian');                  // restored
+  assert.equal(back.work.company, 'Edited later');          // her later edit is left alone
+  assert.ok(u.kept.some((k) => k.path === 'work.company'));
+  assert.deepEqual(back.interests, ['horror']);
+});
+
+test('apply: a plain-create undo removes exactly what the import created, and the skipped/add-anyway counts are right', () => {
+  const plan = planFrom({
+    people: [{ ref: 't1', fields: { name: { first: 'Anna' }, headline: 'x', groups: ['Yoga'] }, interactions: [{ type: 'text', initiator: 'me', twoWay: false, when: { value: '2026-12-01', precision: 'day' }, note: 'hi' }] }],
+    skipped: [{ name: 'Mom', reason: 'plan' }, { name: 'Dave Cole', reason: 'gym' }],
+  });
+  const r = L.applyImport(plan, {}, ctx0(), { addAnyway: ['Dave Cole'] });
+  assert.equal(r.counts.created, 2); assert.equal(r.counts.skipped, 1);
+  const dave = Object.values(r.people).find((p) => p.name.first === 'Dave');
+  assert.equal(dave.name.last, 'Cole'); assert.match(dave.source.note, /Added anyway/);
+  const ctx = { people: r.people, interactions: r.interactions, groups: r.groups };
+  const u = L.undoChangeset(r.changeset, ctx);
+  assert.equal(u.remove.people.length, 2); assert.equal(u.remove.interactions.length, 1); assert.equal(u.remove.groups.length, 1);
+  assert.equal(L.undoChangeset(r.changeset, { people: {}, interactions: {}, groups: {} }).remove.people.length, 0);   // already gone: nothing to do
+});
+
+test('Zachary\'s c3 test run imports cleanly: Pippa is only a thin entry the review screen can skip', () => {
+  const parsed = L.parseImport(ZACH_RUN);
+  assert.equal(parsed.ok, true);
+  const plan = L.normalizeImport(parsed.data);
+  assert.equal(plan.skipped[0].name, 'Mom');
+  const r = L.applyImport(plan, { 'tmp-2': { mode: 'skip' } }, ctx0());
+  assert.equal(Object.keys(r.people).length, 0); assert.equal(r.counts.skipped, 2);
+});
+
+test('roster never includes private items or notes; hidden types are left out', () => {
+  const p = L.newPerson({ name: { first: 'Anna', last: 'R' }, notes: 'SECRET NOTE', workingOn: [{ id: 'w', text: 'SECRET', private: true }], contact: { handles: [{ platform: 'ig', handle: '@a' }] }, groupIds: ['g_1'] });
+  const r = L.buildRoster({ [p.id]: p }, { g_1: { id: 'g_1', name: 'Yoga', aliases: [] } }, { interactionTypes: [{ id: 'text', label: 'Text', hidden: true, order: 1 }] });
+  const text = JSON.stringify(r);
+  assert.ok(!text.includes('SECRET'));
+  assert.deepEqual(r.roster[0].groups, ['Yoga']);
+  assert.ok(!r.interactionTypes.some((t) => t.id === 'text'));
+});
+
+test('changesets older than 30 days are pruned to a summary', () => {
+  const old = { id: 'c_1', createdAt: '2026-01-01T00:00:00Z', changes: [{ collection: 'people', id: 'p_1', action: 'update', fields: [{ path: 'x', before: 1, after: 2 }] }] };
+  const fresh = { id: 'c_2', createdAt: '2026-12-01T00:00:00Z', changes: [{ collection: 'people', id: 'p_1', action: 'update', fields: [{ path: 'x', before: 1, after: 2 }] }] };
+  const pr = L.pruneChangesets({ c_1: old, c_2: fresh }, T('2026-12-10'));
+  assert.deepEqual(Object.keys(pr), ['c_1']);
+  assert.equal(pr.c_1.changes[0].fields, undefined); assert.equal(pr.c_1.pruned, true);
+});
+
+test('typed dates become fuzzy dates and back', () => {
+  assert.deepEqual(L.parseFuzzyText('2024-03-15'), { value: '2024-03-15', precision: 'day' });
+  assert.deepEqual(L.parseFuzzyText('2024-03'), { value: '2024-03', precision: 'month' });
+  assert.deepEqual(L.parseFuzzyText(' 2024 '), { value: '2024', precision: 'year' });
+  assert.deepEqual(L.parseFuzzyText('last summer'), { precision: 'unknown', text: 'last summer' });
+  assert.equal(L.parseFuzzyText('  '), undefined);
+  assert.equal(L.fuzzyToText({ value: '2024-03', precision: 'month' }), '2024-03');
+  assert.equal(L.fuzzyToText({ precision: 'unknown', text: 'last summer' }), 'last summer');
+});
