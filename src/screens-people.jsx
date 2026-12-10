@@ -108,7 +108,7 @@ function PersonScreen({ id }) {
 
       {cleanAddress(p.address) && (
         <Section title="Home">
-          <div>{cleanAddress(p.address)}</div>
+          <div className="prewrap">{cleanAddress(p.address)}</div>
           {geoStatus(p) === 'ok' && <button className="link" onClick={() => D.showOnMap(id)}>Show on map</button>}
           {geoStatus(p) === 'pending' && <div className="muted">Finding this on the map…</div>}
           {geoStatus(p) === 'notfound' && <div className="warn small">Could not find this address. Add the city and state.</div>}
@@ -279,7 +279,7 @@ function EditScreen({ id }) {
         <ListEditor items={p.projects} onChange={(projects) => set({ projects })} addLabel="Add project" fields={[{ key: 'title', placeholder: 'Title' }, { key: 'role', placeholder: 'Role' }, { key: 'year', placeholder: 'Year' }]} />
       </Section>
       <Section title="Home address">
-        <Field label="Address" hint="Include city and state. Sent to the US Census geocoder to find the spot on the map."><input value={p.address || ''} onChange={(e) => set({ address: e.target.value })} placeholder="123 Main St, Van Nuys, CA 91401" autoComplete="off" /></Field>
+        <Field label="Address" hint="One row per line, like an envelope. Include city and state. Sent to the US Census geocoder to find the spot on the map."><textarea rows={3} value={p.address || ''} onChange={(e) => set({ address: e.target.value })} placeholder={'123 Main St, Apt 4\nVan Nuys, CA 91401'} autoComplete="off" /></Field>
       </Section>
       <Section title="How we met">
         <Field label="Where"><input value={(p.howMet || {}).where || ''} onChange={(e) => setIn('howMet', { where: e.target.value })} /></Field>

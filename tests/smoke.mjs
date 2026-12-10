@@ -67,6 +67,26 @@ await step('map: address becomes a pin; near-here lists distance', async()=>{
   await page.locator('.map-sel').waitFor({timeout:3000});
   await page.screenshot({path:'/tmp/s-map.png'});
 });
+await step('study: setup screen, then a flipping card', async()=>{
+  await page.evaluate(() => {
+    const k = 'rolo_people', m = JSON.parse(localStorage.getItem(k) || '{}');
+    m.p_study1 = { id: 'p_study1', createdAt: new Date().toISOString(), name: { first: 'Cardy', last: 'Fictional', full: 'Cardy Fictional' }, headline: 'Fictional baker', photos: [{ id: 'ph_fake1', isPrimary: true, addedAt: new Date().toISOString() }], howMet: { how: 'At a test', where: 'Nowhere' }, groupIds: [] };
+    localStorage.setItem(k, JSON.stringify(m));
+  });
+  await page.reload(); await page.getByRole('button',{name:/Review/}).first().waitFor({timeout:8000});
+  await page.getByRole('button',{name:/Review/}).first().click();
+  await page.getByText('1. Who').waitFor({timeout:5000});
+  await page.screenshot({path:'/tmp/s-study-setup.png'});
+  await page.getByRole('button',{name:/^Begin study session/}).click();
+  await page.getByTestId('flashcard').waitFor({timeout:3000});
+  if (!(await page.getByRole('button',{name:'Easy'}).isDisabled())) throw new Error('rating should be off until flipped');
+  await page.screenshot({path:'/tmp/s-study-front.png'});
+  await page.getByTestId('flashcard').click(); await page.waitForTimeout(700);
+  if (await page.getByRole('button',{name:'Easy'}).isDisabled()) throw new Error('rating should be on after flip');
+  await page.screenshot({path:'/tmp/s-study-back.png'});
+  await page.getByRole('button',{name:'Easy'}).click();
+  await page.getByTestId('flashcard').waitFor({timeout:3000}).catch(()=>{});
+});
 await step('import review: edit a headline, then save', async()=>{
   await page.getByRole('button',{name:/More/}).first().click();
   await page.getByText(/^Import people/).first().click();

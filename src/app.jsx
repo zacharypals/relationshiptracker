@@ -115,7 +115,7 @@ function App() {
       for (const p of todo.slice(0, 40)) {
         const addr = cleanAddress(p.address); geoTried.current.add(p.id + '|' + addr);
         let geo = null;
-        try { const r = await geocodeAddress(addr); geo = r.found ? { lat: r.lat, lng: r.lng, status: 'ok', for: addr, at: nowIso() } : { status: 'notfound', for: addr, at: nowIso() }; }
+        try { const r = await geocodeAddress(addressOneLine(addr)); geo = r.found ? { lat: r.lat, lng: r.lng, status: 'ok', for: addr, at: nowIso() } : { status: 'notfound', for: addr, at: nowIso() }; }
         catch (e) { if (e && e.status === 400) geo = { status: 'notfound', for: addr, at: nowIso() }; else if (e && e.code === 'network') break; }
         if (geo) setPeople((prev) => (prev[p.id] && cleanAddress(prev[p.id].address) === addr ? { ...prev, [p.id]: { ...prev[p.id], geo, updatedAt: nowIso() } } : prev));
       }

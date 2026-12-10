@@ -6,6 +6,12 @@ Versions use MAJOR.MINOR.PATCH. The app version lives in `package.json` (shown i
 - MAJOR: a change that needs data migration or breaks older devices.
 Bump the version in every commit that changes behavior, then add a line here.
 
+## App 0.5.0 (server 0.3.0)
+- Home address is now a multi-line box (street on one row, city and state on the next). The lookup joins the rows with commas.
+- Study tab rebuilt. It opens on a setup screen: pick who (Everyone, Recently added, Longest since contact, any group; pick several), pick Due and new or All cards, and pick how many. The start button shows the exact card count. Your last choices are remembered on this device.
+- The card is one centered card that flips (3D). Rating buttons stay off until you flip. Back and Skip move between cards; re-rating a card never counts twice. A summary shows Easy / Struggled / Forgot and offers Study again.
+- A study session survives switching tabs. End or finish it to discard it.
+
 ## App 0.4.0 (server 0.3.0)
 - New **Map** tab. Each person can have a home address. The app turns it into a point on a map (US Census geocoder, called from the Worker).
 - Filters: everyone, stay connected, not in touch for 60+ days, or one group.

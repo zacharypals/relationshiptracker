@@ -109,7 +109,7 @@ function MapScreen({ focus }) {
   async function useAddress() {
     const a = cleanAddress(addr); if (a.length < 5) { toast('Type a street address with city and state.'); return; }
     setBusy(true);
-    try { const r = await geocodeAddress(a); if (r.found) setOrigin({ lat: r.lat, lng: r.lng, label: a }); else toast('That address was not found. Try adding the city and state.'); }
+    try { const r = await geocodeAddress(addressOneLine(a)); if (r.found) setOrigin({ lat: r.lat, lng: r.lng, label: a }); else toast('That address was not found. Try adding the city and state.'); }
     catch (e) { toast(e.code === 'network' ? e.message : 'The address lookup is not working right now.'); }
     setBusy(false);
   }

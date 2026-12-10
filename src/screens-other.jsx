@@ -1,61 +1,128 @@
 // Review (flashcards), groups, import from ChatGPT, and More (settings, backup, account).
 
 // ───────────── Review ─────────────
+// Study: a setup screen (who, which cards, how many), then one card at a time, then a summary.
+// The running session is kept here so switching tabs and coming back does not lose it.
+const studyMemo = { session: null };
+const STUDY_DEFAULT = { who: ['everyone'], mode: 'due', count: 15, all: false };
+
 function ReviewScreen({ only, title }) {
   const D = useData();
-  const size = (D.settings && D.settings.reviewSessionSize) || 15;
-  const [deck, setDeck] = useState(null);
-  const [i, setI] = useState(0);
-  const [shown, setShown] = useState(false);
-  const [tally, setTally] = useState({ easy: 0, struggled: 0, forgot: 0 });
-  const build = (practice) => {
-    const onlySet = only ? new Set(only) : null;
-    const d = dueCards(D.people, practice ? {} : D.reviews, Date.now(), size, onlySet);
-    setDeck(d); setI(0); setShown(false); setTally({ easy: 0, struggled: 0, forgot: 0 });
-  };
-  useEffect(() => { build(false); }, []);   // build once; reviews saved during the session don't reshuffle it
-  if (!deck) return null;
-  const card = deck.cards[i];
+  const [setup, setSetup] = useStorage(lsKey('study_setup'), STUDY_DEFAULT);
+  const [session, setSessionState] = useState(only ? null : studyMemo.session);
+  const setSession = (v) => setSessionState((prev) => { const next = typeof v === 'function' ? v(prev) : v; if (!only) studyMemo.session = next; return next; });
+  const before = useRef({});   // review state from before this session, so re-rating a card never counts twice
+  const defaultSize = (D.settings && D.settings.reviewSessionSize) || 15;
   const back = only ? D.back : null;
-  if (!card) {
-    const done = i > 0;
+
+  const start = (sel, limit, mode) => {
+    const people = studyPeople(sel, D.people, D.interactions, D.settings);
+    const deck = buildDeck(D.people, D.reviews, { only: only ? new Set(only) : people, mode, limit });
+    before.current = {};
+    setSession({ cards: deck.cards, idx: 0, shown: false, results: {}, setup: { sel, limit, mode } });
+  };
+  useEffect(() => { if (only && !session) start(['everyone'], defaultSize, 'due'); }, []);
+
+  if (!session) return <StudySetup setup={setup} setSetup={setSetup} start={start} />;
+  const { cards, idx, shown, results } = session;
+  const end = () => { setSession(null); };
+  const stats = Object.values(results).reduce((t, r) => ({ ...t, [r]: t[r] + 1 }), { easy: 0, struggled: 0, forgot: 0 });
+  const rated = Object.keys(results).length;
+
+  if (!cards.length || idx >= cards.length) {
+    const empty = !cards.length;
     return (
-      <div className="screen"><Header title={title || 'Review'} onBack={back} />
-        <div className="empty">
-          {done ? <><h2>Nice work</h2><p>{tally.easy} easy · {tally.struggled} struggled · {tally.forgot} forgot</p></> :
-            deck.total === 0 ? <><h2>No cards yet</h2><p>Cards appear for people who have a photo and a name. Add photos to the people you want to remember.</p></> :
-              <><h2>All caught up</h2><p>Nothing is due right now. {deck.newCount} cards haven’t been tried yet.</p></>}
-          {deck.total > 0 && <div className="row center"><button className="btn" onClick={() => build(true)}>Practice anyway</button></div>}
+      <div className="screen study"><Header title={title || 'Study'} onBack={back} />
+        <div className="study-done">
+          {empty ? <><h2>Nothing to study here yet</h2><p className="muted">Cards need a photo and a name. Add photos, or pick a different set.</p></>
+            : <><div className="study-big">✓</div><h2>Session complete</h2>
+              <p className="muted">{rated} of {cards.length} cards rated</p>
+              <div className="tally"><span className="t-easy">{stats.easy}<small>Easy</small></span><span className="t-struggled">{stats.struggled}<small>Struggled</small></span><span className="t-forgot">{stats.forgot}<small>Forgot</small></span></div></>}
+          <div className="study-actions">
+            {!empty && <button className="btn" onClick={() => start(session.setup.sel, session.setup.limit, session.setup.mode)}>Study again</button>}
+            <button className="btn ghost" onClick={end}>{only ? 'Done' : 'Back to setup'}</button>
+          </div>
         </div>
       </div>
     );
   }
+  const card = cards[idx];
   const p = D.people[card.personId];
+  if (!p) return <div className="screen study"><Header title={title || 'Study'} onBack={back} /><div className="study-done"><p className="muted">This person was deleted.</p><button className="btn" onClick={() => setSession((x) => ({ ...x, idx: x.idx + 1 }))}>Next card</button></div></div>;
   const thing = card.thingId && (p.memorableThings || []).find((t) => t.id === card.thingId);
   const photo = primaryPhoto(p);
-  const answer = (result) => {
-    const prev = D.reviews[card.id];
-    D.recordReview(card, nextReview(prev, result));
-    setTally((t) => ({ ...t, [result]: t[result] + 1 }));
-    setI((n) => n + 1); setShown(false);
-  };
   const h = p.howMet || {}, w = p.work || {};
-  const face = <Photo id={photo && photo.id} variant="full" className="card-photo" />;
+  const gnames = (p.groupIds || []).map((g) => D.groups[g] && D.groups[g].name).filter(Boolean);
+  const go = (n) => setSession((x) => ({ ...x, idx: n, shown: false }));
+  const flip = () => setSession((x) => ({ ...x, shown: !x.shown }));
+  const rate = (result) => {
+    if (!(card.id in before.current)) before.current[card.id] = D.reviews[card.id] || null;
+    D.recordReview(card, nextReview(before.current[card.id], result));
+    setSession((x) => ({ ...x, results: { ...x.results, [card.id]: result }, idx: x.idx + 1, shown: false }));
+  };
+  const face = <Photo id={photo && photo.id} variant="full" className="fc-photo" />;
   let front, backSide;
   if (card.type === 'face_to_name') { front = face; backSide = <><h2>{fullName(p) || displayName(p)}</h2>{p.name && p.name.pronunciation && <div className="muted">say: {p.name.pronunciation}</div>}{p.headline && <div>{p.headline}</div>}</>; }
-  else if (card.type === 'face_to_work') { front = face; backSide = <><h2>{[w.title || w.profession, w.company].filter(Boolean).join(' at ') || p.headline}</h2>{p.headline && <div className="muted">{p.headline}</div>}<div className="muted">{displayName(p)}</div></>; }
+  else if (card.type === 'face_to_work') { front = face; backSide = <><h2>{[w.title || w.profession, w.company].filter(Boolean).join(' at ') || p.headline}</h2>{p.headline && (w.title || w.profession || w.company) && <div className="muted">{p.headline}</div>}<div className="muted">{displayName(p)}</div></>; }
   else if (card.type === 'face_to_how_met') { front = face; backSide = <><h2>{[h.how, h.where].filter(Boolean).join(' · ')}</h2>{h.when && fmtFuzzy(h.when) && <div className="muted">{fmtFuzzy(h.when)}</div>}<div className="muted">{displayName(p)}</div></>; }
   else if (card.type === 'name_to_face') { front = <h2 className="bigname">{fullName(p)}</h2>; backSide = <>{face}{(p.memoryCues || []).map((c) => <div key={c.id} className="muted">{c.text}</div>)}</>; }
   else { front = <PrivateBlur on={!!(thing && thing.private)}><h2 className="bigname">“{thing && thing.text}”</h2></PrivateBlur>; backSide = <>{face}<h2>{displayName(p)}</h2></>; }
+  const prior = results[card.id];
   return (
-    <div className="screen review">
-      <Header title={title || 'Review'} onBack={back} sub={`${i + 1} of ${deck.cards.length}`} />
-      <div className="flash">
-        <div className="flash-q">{CARD_LABELS[card.type]}</div>
-        <div className="flash-front">{front}</div>
-        {shown ? <div className="flash-back">{backSide}<button className="link" onClick={() => D.go({ name: 'person', id: p.id })}>Open profile</button></div> : <button className="btn big" onClick={() => setShown(true)}>Show answer</button>}
+    <div className="screen study">
+      <Header title={title || 'Study'} onBack={back} right={<button className="btn small ghost" onClick={end}>End</button>} sub={`Card ${idx + 1} of ${cards.length}`} />
+      <div className="study-progress" role="progressbar" aria-valuemin={0} aria-valuemax={cards.length} aria-valuenow={idx}><div style={{ width: (idx / cards.length) * 100 + '%' }} /></div>
+      <div className="fc-nav"><button className="btn small ghost" disabled={idx === 0} onClick={() => go(idx - 1)}>‹ Back</button><span className="muted small">{rated} rated</span><button className="btn small ghost" onClick={() => go(idx + 1)}>Skip ›</button></div>
+      <div className="fc-stage">
+        <div className={'fc-card' + (shown ? ' flipped' : '')} onClick={flip} role="button" aria-label={shown ? 'Card back. Tap to flip.' : 'Card front. Tap to flip.'} data-testid="flashcard">
+          <div className="fc-face fc-front"><div className="fc-tag">{CARD_LABELS[card.type]}</div><div className="fc-body">{front}</div><div className="fc-hint">Tap to reveal</div></div>
+          <div className="fc-face fc-back"><div className="fc-tag">{gnames[0] || 'Answer'}</div><div className="fc-body">{backSide}</div><div className="fc-hint">Tap to flip back</div></div>
+        </div>
       </div>
-      {shown && <div className="answers"><button className="btn danger ghost" onClick={() => answer('forgot')}>Forgot</button><button className="btn ghost" onClick={() => answer('struggled')}>Struggled</button><button className="btn" onClick={() => answer('easy')}>Easy</button></div>}
+      {prior && <div className="muted small center-text">You marked this “{prior}” earlier. Rate again, or use Back and Skip to move on.</div>}
+      <div className="answers">
+        <button className={'btn rate forgot' + (prior === 'forgot' ? ' ring' : '')} disabled={!shown} onClick={() => rate('forgot')}>Forgot</button>
+        <button className={'btn rate struggled' + (prior === 'struggled' ? ' ring' : '')} disabled={!shown} onClick={() => rate('struggled')}>Struggled</button>
+        <button className={'btn rate easy' + (prior === 'easy' ? ' ring' : '')} disabled={!shown} onClick={() => rate('easy')}>Easy</button>
+      </div>
+      <div className="center-text"><button className="link" onClick={() => D.go({ name: 'person', id: p.id })}>Open {displayName(p)}’s profile</button></div>
+    </div>
+  );
+}
+
+function StudySetup({ setup, setSetup, start }) {
+  const D = useData();
+  const groups = Object.values(D.groups).filter((g) => g && !g.mergedInto).sort((a, b) => a.name.localeCompare(b.name));
+  const tiles = [['everyone', 'Everyone'], ['recent', 'Recently added'], ['contact', 'Longest since contact'], ...groups.map((g) => ['group:' + g.id, g.name])];
+  const valid = new Set(tiles.map((t) => t[0]));
+  const who = (setup.who || []).filter((k) => valid.has(k)); const sel = who.length ? who : ['everyone'];
+  const mode = setup.mode === 'all' ? 'all' : 'due';
+  const countFor = (keys) => buildDeck(D.people, D.reviews, { only: studyPeople(keys, D.people, D.interactions, D.settings), mode }).cards.length;
+  const total = countFor(sel);
+  const n = setup.all ? total : Math.max(1, Math.min(setup.count || 15, total || 1));
+  const toggle = (k) => { const on = sel.includes(k); let next = on ? sel.filter((x) => x !== k) : [...sel, k]; if (!next.length) next = ['everyone']; setSetup({ ...setup, who: next }); };
+  const anyCards = buildDeck(D.people, D.reviews, { mode: 'all' }).total;
+  return (
+    <div className="screen study"><Header title="Study" sub="Choose who to practice" />
+      {anyCards === 0 ? <div className="empty"><h2>No cards yet</h2><p>Cards appear for people who have a photo and a name. Add photos to the people you want to remember.</p></div> : <>
+        <Section title="1. Who">
+          <div className="tiles">{tiles.map(([k, label]) => { const c = countFor([k]); const on = sel.includes(k); return (
+            <button key={k} className={'set-tile' + (on ? ' on' : '')} aria-pressed={on} disabled={c === 0 && !on} onClick={() => toggle(k)}><span className="st-name">{label}</span><span className="st-count">{c} {c === 1 ? 'card' : 'cards'}</span></button>); })}</div>
+          <div className="hint">Pick one or more. Recently added and Longest since contact each use 20 people.</div>
+        </Section>
+        <Section title="2. Which cards">
+          <div className="seg"><button className={mode === 'due' ? 'on' : ''} onClick={() => setSetup({ ...setup, mode: 'due' })}>Due and new</button><button className={mode === 'all' ? 'on' : ''} onClick={() => setSetup({ ...setup, mode: 'all' })}>All cards</button></div>
+          <div className="hint">“Due and new” skips cards you remembered recently.</div>
+        </Section>
+        <Section title="3. How many">
+          <div className="count-row">
+            <input type="number" min="1" max={Math.max(1, total)} value={setup.all ? total : n} disabled={setup.all || total === 0} aria-label="Number of cards" onChange={(e) => setSetup({ ...setup, count: Math.max(1, Math.min(total || 1, parseInt(e.target.value, 10) || 1)) })} />
+            <button className={'btn ghost' + (setup.all ? ' on' : '')} onClick={() => setSetup({ ...setup, all: !setup.all })}>All ({total})</button>
+          </div>
+        </Section>
+        {total === 0 ? <div className="banner">Nothing to study in this set right now. Try “All cards”, or pick more people.</div>
+          : <button className="btn big full" onClick={() => start(sel, setup.all ? null : n, mode)}>Begin study session — {n} {n === 1 ? 'card' : 'cards'}</button>}
+      </>}
     </div>
   );
 }

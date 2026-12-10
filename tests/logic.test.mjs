@@ -352,3 +352,34 @@ test('map: addresses are imported, but never in search text or the assistant ros
   r = L.applyImport(plan, { t1: { mode: 'update', personId: bare.id } }, { ...ctx0(), people: { [bare.id]: has } });
   assert.equal((r.people[bare.id] || has).address, '1 Old St, Reseda, CA');
 });
+
+test('addresses: lines are tidied; the geocoder gets one line', () => {
+  assert.equal(L.cleanAddress('  123  Main St \n\n Van Nuys,  CA 91401  '), '123 Main St\nVan Nuys, CA 91401');
+  assert.equal(L.addressOneLine('123 Main St,\nVan Nuys, CA 91401'), '123 Main St, Van Nuys, CA 91401');
+  const p = { address: '1 A St\nX, CA 90000', geo: { status: 'ok', lat: 1, lng: 2, for: '1 A St\nX, CA 90000' } };
+  assert.equal(L.geoStatus(p), 'ok');
+  assert.equal(L.geoStatus({ ...p, address: '1 A St\nY, CA 90000' }), 'pending');
+});
+
+test('study: sets are unions of people; due-and-new skips recent cards; limit and all work', () => {
+  const mk = (first, createdAt, gid) => ({ ...L.newPerson({ name: { first, last: 'T' }, photos: [{ id: 'ph_' + first, isPrimary: true }], headline: 'h ' + first, groupIds: gid ? [gid] : [] }), createdAt });
+  const a = mk('A', '2026-01-01T00:00:00Z', 'g1'), b = mk('B', '2026-02-01T00:00:00Z'), c = mk('C', '2026-03-01T00:00:00Z', 'g1');
+  const people = { [a.id]: a, [b.id]: b, [c.id]: c };
+  assert.deepEqual([...L.studyPeople(['everyone'], people, {}, {})].sort(), [a.id, b.id, c.id].sort());
+  assert.deepEqual([...L.studyPeople(['group:g1'], people, {}, {})].sort(), [a.id, c.id].sort());
+  assert.deepEqual([...L.studyPeople([], people, {}, {})].length, 3);
+  const ints = { i1: { id: 'i1', personId: a.id, typeId: 'text', initiator: 'me', when: { value: '2026-12-01', precision: 'day' } }, i2: { id: 'i2', personId: c.id, typeId: 'text', initiator: 'me', when: { value: '2026-11-01', precision: 'day' } } };
+  const sel = L.studyPeople(['contact'], people, ints, {});
+  assert.equal(sel.size, 3);   // only 3 people exist, all fit in the 20
+  const all = L.buildDeck(people, {}, { mode: 'all' });
+  assert.equal(all.cards.length, all.total); assert.ok(all.total >= 6);
+  const now = Date.parse('2026-12-09');
+  const first = all.cards[0];
+  const reviews = { [first.id]: { due: new Date(now + 5 * 86400000).toISOString() } };   // remembered, due in 5 days
+  const due = L.buildDeck(people, reviews, { mode: 'due', now });
+  assert.equal(due.cards.length, all.total - 1); assert.ok(!due.cards.some((x) => x.id === first.id));
+  assert.equal(L.buildDeck(people, reviews, { mode: 'due', now, limit: 2 }).cards.length, 2);
+  assert.equal(L.buildDeck(people, {}, { mode: 'all', only: new Set([b.id]) }).cards.every((x) => x.personId === b.id), true);
+  const overdue = { [first.id]: { due: new Date(now - 86400000).toISOString() } };
+  assert.equal(L.buildDeck(people, overdue, { mode: 'due', now }).cards[0].id, first.id);   // overdue cards come first
+});

@@ -628,7 +628,10 @@ function buildRoster(people, groups, settings) {
 
 
 // ── Map: addresses, distances, filters. An address is private: it is never in search text or the assistant roster. ──
-function cleanAddress(a) { return String(a || '').replace(/\s+/g, ' ').trim().slice(0, 200); }
+// Addresses may have several lines (street / city, state ZIP). Each line is tidied; empty lines are dropped.
+function cleanAddress(a) { return String(a || '').split(/\r?\n/).map((l) => l.replace(/[ \t]+/g, ' ').trim()).filter(Boolean).join('\n').slice(0, 300); }
+// What the geocoder gets: one line, lines joined with commas.
+function addressOneLine(a) { return cleanAddress(a).split('\n').map((l) => l.replace(/,+$/, '')).join(', '); }
 // person.geo = { lat, lng, status: 'ok' | 'notfound', for: <address text it was made from>, at }
 function needsGeocode(p) {
   if (!p || p.mergedInto) return false;
@@ -687,4 +690,37 @@ function mapFilter(list, filter, ctx) {
     if (typeof filter === 'string' && filter.startsWith('group:')) return (p.groupIds || []).includes(filter.slice(6));
     return true;
   });
+}
+
+
+// ── Study sets: which people, which cards, how many ──
+const STUDY_RECENT_N = 20, STUDY_CONTACT_N = 20;
+// selection: array of 'everyone' | 'recent' | 'contact' | 'group:<id>'. Returns the Set of person ids (union).
+function studyPeople(selection, people, interactions, settings) {
+  const all = Object.values(people || {}).filter((p) => p && !p.mergedInto);
+  const out = new Set();
+  for (const key of selection && selection.length ? selection : ['everyone']) {
+    if (key === 'everyone') all.forEach((p) => out.add(p.id));
+    else if (key === 'recent') [...all].sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))).slice(0, STUDY_RECENT_N).forEach((p) => out.add(p.id));
+    else if (key === 'contact') {
+      const by = {}; for (const it of Object.values(interactions || {})) (by[it.personId] || (by[it.personId] = [])).push(it);
+      all.map((p) => ({ p, ms: lastAnyContactMs(by[p.id] || [], settings) })).sort((a, b) => (a.ms === b.ms ? 0 : a.ms < b.ms ? -1 : 1))
+        .slice(0, STUDY_CONTACT_N).forEach((x) => out.add(x.p.id));
+    } else if (typeof key === 'string' && key.startsWith('group:')) all.filter((p) => (p.groupIds || []).includes(key.slice(6))).forEach((p) => out.add(p.id));
+  }
+  return out;
+}
+// mode 'due': due cards (most overdue first), then never-seen cards shuffled. mode 'all': every card, shuffled. limit null = no cap.
+function buildDeck(people, reviews, { only = null, mode = 'due', limit = null, now = Date.now() } = {}) {
+  const cards = allCards(people).filter((c) => !only || only.has(c.personId));
+  const shuffle = (a) => a.map((c) => [Math.random(), c]).sort((x, y) => x[0] - y[0]).map((x) => x[1]);
+  const due = [], fresh = [], rest = [];
+  for (const c of cards) {
+    const r = reviews && reviews[c.id];
+    if (!r) fresh.push(c); else if (Date.parse(r.due) <= now) due.push({ c, t: Date.parse(r.due) }); else rest.push(c);
+  }
+  due.sort((a, b) => a.t - b.t);
+  const dueCards_ = due.map((x) => x.c);
+  const ordered = mode === 'all' ? shuffle(cards) : [...dueCards_, ...shuffle(fresh)];
+  return { cards: limit == null ? ordered : ordered.slice(0, Math.max(0, limit)), dueCount: dueCards_.length, newCount: fresh.length, total: cards.length };
 }
