@@ -383,3 +383,11 @@ test('study: sets are unions of people; due-and-new skips recent cards; limit an
   const overdue = { [first.id]: { due: new Date(now - 86400000).toISOString() } };
   assert.equal(L.buildDeck(people, overdue, { mode: 'due', now }).cards[0].id, first.id);   // overdue cards come first
 });
+
+test('study: one card per person by default; extra questions are optional', () => {
+  const p = L.newPerson({ name: { first: 'Q', last: 'T' }, photos: [{ id: 'ph_q', isPrimary: true }], headline: 'Baker', howMet: { how: 'College friend' }, memorableThings: [{ id: 't1', text: 'a joke', kind: 'joke' }] });
+  const kinds = (extra) => L.cardsForPerson(p, extra).map((c) => c.type).sort();
+  assert.deepEqual(kinds(false), ['face_to_name', 'thing_to_person']);
+  assert.deepEqual(kinds(true), ['face_to_how_met', 'face_to_name', 'face_to_work', 'name_to_face', 'thing_to_person']);
+  assert.equal(L.buildDeck({ [p.id]: p }, {}, { mode: 'all', extra: false }).total, 2);
+});
