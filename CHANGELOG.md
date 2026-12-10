@@ -6,6 +6,9 @@ Versions use MAJOR.MINOR.PATCH. The app version lives in `package.json` (shown i
 - MAJOR: a change that needs data migration or breaks older devices.
 Bump the version in every commit that changes behavior, then add a line here.
 
+## App 0.7.2 (server 0.3.0)
+- People and group grids: photos now line up across each row (tiles are top-aligned; long names and headlines are cut at two lines instead of stretching the tile). 3 columns on phones, 4 on wider screens. No functional changes.
+
 ## App 0.7.1 (server 0.3.0)
 - Appearance controls moved to the header of the main screens (People, Study, Map, Groups, More): a sun/moon/half-circle button cycles Light → Dark → Auto, and a palette button next to it opens the color-style picker (Espresso light, Warm paper, Terracotta). The Appearance card in More is gone. Nothing else changed.
 
