@@ -6,6 +6,14 @@ Versions use MAJOR.MINOR.PATCH. The app version lives in `package.json` (shown i
 - MAJOR: a change that needs data migration or breaks older devices.
 Bump the version in every commit that changes behavior, then add a line here.
 
+## App 0.4.0 (server 0.3.0)
+- New **Map** tab. Each person can have a home address. The app turns it into a point on a map (US Census geocoder, called from the Worker).
+- Filters: everyone, stay connected, not in touch for 60+ days, or one group.
+- "Near here": measure from your phone's location, a person, or a typed address. Distances are straight-line miles.
+- Imports and assistants can now propose an address. It is never in search text or the assistant's roster.
+- Map tiles come from OpenStreetMap. To use CARTO styles later, put the free CARTO key in `APP_CONFIG.MAP.CARTO_KEY` in `src/platform.js`.
+- Server 0.3.0 adds `/api/geocode`. Deploy the Worker for the map to find addresses. No new migration.
+
 ## App 0.3.0 (server 0.2.0)
 - Richer burnt-orange color scheme (light and dark).
 - Version number shown in the People header; one source of truth (`package.json`).

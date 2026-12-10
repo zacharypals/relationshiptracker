@@ -10,6 +10,8 @@ const APP_CONFIG = {
   REDIRECT_URI: 'https://zacharypals.github.io/relationshiptracker/oauth.html',
   // Every app on one github.io host shares ONE localStorage, so each app needs its own prefix.
   STORAGE_PREFIX: 'rolo_',
+  // Map tiles come from OpenStreetMap. To use CARTO's nicer styles, put your free CARTO key here (see CHANGELOG).
+  MAP: { CARTO_KEY: '' },
 };
 const SCOPES = 'openid email profile https://www.googleapis.com/auth/drive.file';   // drive.file: nightly backup to her own Drive
 

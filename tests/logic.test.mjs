@@ -301,3 +301,54 @@ test('version: package.json is MAJOR.MINOR.PATCH and the changelog names it', ()
   const w = _rf(new URL('worker/src/index.js', root), 'utf8').match(/WORKER_VERSION = '(\d+\.\d+\.\d+)'/);
   assert.ok(w, 'worker version is MAJOR.MINOR.PATCH');
 });
+
+test('map: distances, mercator round trip, nearest, filters, fit', () => {
+  const van = { lat: 34.1867, lng: -118.4488 }, dtla = { lat: 34.0522, lng: -118.2437 };
+  const d = L.haversineMiles(van, dtla);
+  assert.ok(d > 14 && d < 16, String(d));
+  assert.equal(L.haversineMiles(van, van), 0);
+  for (const z of [3, 9, 14.5]) {
+    const w = L.lngLatToWorld(van.lat, van.lng, z), back = L.worldToLngLat(w.x, w.y, z);
+    assert.ok(Math.abs(back.lat - van.lat) < 1e-6 && Math.abs(back.lng - van.lng) < 1e-6);
+  }
+  assert.equal(L.fmtMiles(0.04), 'under 0.1 mi'); assert.equal(L.fmtMiles(2.34), '2.3 mi'); assert.equal(L.fmtMiles(15.6), '16 mi');
+  const geo = (ll, a) => ({ ...ll, status: 'ok', for: a });
+  const p = {
+    a: { id: 'a', address: ' 1 Main St,  Van Nuys ', geo: geo(van, '1 Main St, Van Nuys') },
+    b: { id: 'b', address: '2 Spring St, LA', geo: geo(dtla, '2 Spring St, LA'), stayConnected: true },
+    c: { id: 'c', address: '3 Old Rd, X', geo: geo(van, 'a different old address') },   // stale
+    d: { id: 'd', address: '4 Bad Rd, X', geo: { status: 'notfound', for: '4 Bad Rd, X' } },
+    e: { id: 'e' },
+  };
+  assert.deepEqual(['a', 'b', 'c', 'd', 'e'].map((k) => L.geoStatus(p[k])), ['ok', 'ok', 'pending', 'notfound', 'none']);
+  assert.deepEqual(['a', 'b', 'c', 'd', 'e'].map((k) => L.needsGeocode(p[k])), [false, false, true, false, false]);
+  assert.deepEqual(L.mappedPeople(p).map((x) => x.id).sort(), ['a', 'b']);
+  const near = L.nearestPeople(L.mappedPeople(p), dtla);
+  assert.deepEqual(near.map((x) => x.p.id), ['b', 'a']);
+  assert.deepEqual(L.mapFilter(Object.values(p), 'stay', {}).map((x) => x.id), ['b']);
+  const settings = {}; const now = T('2026-12-09');
+  const ints = { i1: { id: 'i1', personId: 'a', typeId: 'text', initiator: 'me', twoWay: false, when: { value: '2026-12-01', precision: 'day' } } };
+  const over = L.mapFilter([p.a, p.b], 'overdue', { interactions: ints, settings, now }).map((x) => x.id);
+  assert.deepEqual(over, ['b']);   // a was contacted 8 days ago; b never
+  const v = L.fitView([van, dtla], 320, 320);
+  assert.ok(v.z > 8 && v.z < 13);
+  assert.equal(L.fitView([van], 320, 320).z, 13);
+});
+
+test('map: addresses are imported, but never in search text or the assistant roster', () => {
+  const plan = planFrom({ people: [{ ref: 't1', action: 'create', fields: { name: { first: 'Dana', last: 'Test' }, headline: 'Baker', address: '12 Test Ln, Burbank, CA 91505' } }] });
+  assert.equal(plan.entries[0].fields.address, '12 Test Ln, Burbank, CA 91505');
+  const res = L.applyImport(plan, {}, ctx0());
+  const person = Object.values(res.people)[0];
+  assert.equal(person.address, '12 Test Ln, Burbank, CA 91505');
+  assert.equal(L.geoStatus(person), 'pending');
+  assert.ok(!L.personSearchText(person).toLowerCase().includes('burbank'));
+  assert.ok(!JSON.stringify(L.buildRoster(res.people, {}, {})).includes('Burbank'));
+  // an update fills a missing address but never overwrites an existing one
+  const bare = L.newPerson({ name: { first: 'Dana', last: 'Test' } });
+  let r = L.applyImport(plan, { t1: { mode: 'update', personId: bare.id } }, { ...ctx0(), people: { [bare.id]: bare } });
+  assert.equal(r.people[bare.id].address, '12 Test Ln, Burbank, CA 91505');
+  const has = { ...bare, address: '1 Old St, Reseda, CA' };
+  r = L.applyImport(plan, { t1: { mode: 'update', personId: bare.id } }, { ...ctx0(), people: { [bare.id]: has } });
+  assert.equal((r.people[bare.id] || has).address, '1 Old St, Reseda, CA');
+});

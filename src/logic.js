@@ -290,7 +290,7 @@ function cleanFuzzy(d, warn, path) {
   if (text) out.text = text;
   return out.value || out.text ? out : undefined;
 }
-const IMPORT_PERSON_FIELDS = ['name', 'headline', 'work', 'projects', 'howMet', 'connections', 'links', 'contact', 'interests', 'workingOn',
+const IMPORT_PERSON_FIELDS = ['name', 'address', 'headline', 'work', 'projects', 'howMet', 'connections', 'links', 'contact', 'interests', 'workingOn',
   'memorableConversations', 'memorableThings', 'memoryCues', 'tags', 'groups', 'stayConnected', 'reconnectIdeas', 'notes'];
 
 function parseImport(text) {
@@ -470,7 +470,7 @@ function applyImport(plan, decisions, ctx, opts = {}) {
       const p = { id: newId('p_'), createdAt: now, source: prov };
       if (f.name) p.name = { ...f.name };
       if (!hasName(p)) { p.nameUnknown = true; }
-      for (const k of ['headline', 'work', 'howMet', 'contact', 'notes']) if (f[k] !== undefined) p[k] = f[k];
+      for (const k of ['headline', 'work', 'howMet', 'contact', 'notes', 'address']) if (f[k] !== undefined) p[k] = f[k];
       if (f.stayConnected) p.stayConnected = true;
       if (f.interests) p.interests = f.interests;
       if (f.tags) p.tags = f.tags;
@@ -508,6 +508,7 @@ function applyImport(plan, decisions, ctx, opts = {}) {
       };
       if (f.name) for (const k of ['first', 'last', 'nickname', 'pronunciation']) scalar('name.' + k, f.name[k]);
       scalar('headline', f.headline);
+      scalar('address', f.address);
       if (f.work) for (const k of ['profession', 'title', 'company']) scalar('work.' + k, f.work[k]);
       if (f.howMet) for (const k of ['where', 'how', 'when']) scalar('howMet.' + k, f.howMet[k]);
       scalar('notes', f.notes);
@@ -623,4 +624,67 @@ function buildRoster(people, groups, settings) {
     groups: Object.values(groups || {}).filter((g) => !g.mergedInto).map((g) => ({ id: g.id, name: g.name, aliases: g.aliases || [] })),
     interactionTypes: allTypes(settings).filter((t) => !t.hidden).map((t) => ({ id: t.id, label: t.label, passive: !!t.passive })),
   };
+}
+
+
+// ── Map: addresses, distances, filters. An address is private: it is never in search text or the assistant roster. ──
+function cleanAddress(a) { return String(a || '').replace(/\s+/g, ' ').trim().slice(0, 200); }
+// person.geo = { lat, lng, status: 'ok' | 'notfound', for: <address text it was made from>, at }
+function needsGeocode(p) {
+  if (!p || p.mergedInto) return false;
+  const a = cleanAddress(p.address);
+  return a.length >= 5 && !(p.geo && p.geo.for === a);
+}
+function geoStatus(p) {
+  if (!p || !cleanAddress(p.address)) return 'none';
+  if (!p.geo || p.geo.for !== cleanAddress(p.address)) return 'pending';
+  return p.geo.status === 'ok' ? 'ok' : 'notfound';
+}
+function haversineMiles(a, b) {
+  const R = 3958.8, rad = (d) => (d * Math.PI) / 180;
+  const dLat = rad(b.lat - a.lat), dLng = rad(b.lng - a.lng);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+function fmtMiles(m) { return m < 0.1 ? 'under 0.1 mi' : m < 10 ? m.toFixed(1) + ' mi' : Math.round(m) + ' mi'; }
+// Web Mercator. World is 256 * 2^z pixels wide.
+function lngLatToWorld(lat, lng, z) {
+  const size = 256 * Math.pow(2, z), s = Math.sin((Math.max(-85.0511, Math.min(85.0511, lat)) * Math.PI) / 180);
+  return { x: ((lng + 180) / 360) * size, y: (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * size };
+}
+function worldToLngLat(x, y, z) {
+  const size = 256 * Math.pow(2, z), n = Math.PI - (2 * Math.PI * y) / size;
+  return { lat: (180 / Math.PI) * Math.atan(0.5 * (Math.exp(n) - Math.exp(-n))), lng: (x / size) * 360 - 180 };
+}
+function mappedPeople(people) {
+  return Object.values(people || {}).filter((p) => p && !p.mergedInto && p.geo && p.geo.status === 'ok' && geoStatus(p) === 'ok');
+}
+// Best zoom so all points fit a w×h box; single point → 13.
+function fitView(points, w, h, pad = 40) {
+  if (!points.length) return { lat: 34.05, lng: -118.25, z: 9 };
+  if (points.length === 1) return { lat: points[0].lat, lng: points[0].lng, z: 13 };
+  const lats = points.map((q) => q.lat), lngs = points.map((q) => q.lng);
+  const c = { lat: (Math.min(...lats) + Math.max(...lats)) / 2, lng: (Math.min(...lngs) + Math.max(...lngs)) / 2 };
+  for (let z = 16; z >= 2; z -= 0.25) {
+    const a = lngLatToWorld(Math.max(...lats), Math.min(...lngs), z), b = lngLatToWorld(Math.min(...lats), Math.max(...lngs), z);
+    if (b.x - a.x <= w - pad * 2 && b.y - a.y <= h - pad * 2) return { ...c, z };
+  }
+  return { ...c, z: 2 };
+}
+function nearestPeople(list, origin, limit = 50) {
+  return list.filter((p) => p.geo && p.geo.status === 'ok')
+    .map((p) => ({ p, miles: haversineMiles(origin, p.geo) })).sort((x, y) => x.miles - y.miles).slice(0, limit);
+}
+// Filters for the map: 'all' | 'stay' | 'overdue' | 'group:<id>'. Overdue = no non-passive contact in `days` (or never).
+function mapFilter(list, filter, ctx) {
+  const { interactions, settings, now = Date.now(), days = 60 } = ctx || {};
+  return list.filter((p) => {
+    if (filter === 'stay') return !!p.stayConnected;
+    if (filter === 'overdue') {
+      const ms = lastAnyContactMs(interactionsOf(p.id, interactions), settings);
+      return !(ms > -Infinity) || now - ms > days * 86400000;
+    }
+    if (typeof filter === 'string' && filter.startsWith('group:')) return (p.groupIds || []).includes(filter.slice(6));
+    return true;
+  });
 }

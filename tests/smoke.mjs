@@ -7,6 +7,14 @@ import worker from '../worker/src/index.js';
 const here = path.dirname(fileURLToPath(import.meta.url)), root = path.join(here, '..');
 const { chromium } = await import(pathToFileURL(['/opt/npm-tools/node_modules/playwright/index.mjs', path.join(root, 'node_modules/playwright/index.mjs')].find(fs.existsSync)).href);
 installFakeGoogle();
+// The Worker asks the US Census geocoder; answer that in-process (fictional address, real-looking coordinates).
+const censusSeen = []; const prevFetch = globalThis.fetch;
+globalThis.fetch = async (input, init) => {
+  const url = typeof input === 'string' ? input : input.url;
+  if (!url.startsWith('https://geocoding.geo.census.gov/')) return prevFetch(input, init);
+  censusSeen.push(new URL(url).searchParams.get('address'));
+  return Response.json({ result: { addressMatches: [{ matchedAddress: 'X', coordinates: { x: -118.4488, y: 34.1867 } }] } });
+};
 const ORIGIN = 'http://localhost:8123';
 class R2 { constructor(){this.m=new Map();} async put(k,b){this.m.set(k,new Uint8Array(b));} async get(k){const v=this.m.get(k);return v?{body:v}:null;} async delete(k){for(const x of [].concat(k))this.m.delete(x);} }
 const env = { DB: makeD1(path.join(root,'worker/migrations')), PHOTOS: new R2(), ALLOWED_ORIGIN: ORIGIN, REDIRECT_URI: ORIGIN+'/oauth.html', GOOGLE_CLIENT_ID:'cid', GOOGLE_CLIENT_SECRET:'s', ALLOWED_EMAILS:'christine@example.com', TOKEN_ENC_KEY: Buffer.alloc(32,7).toString('base64') };
@@ -23,6 +31,9 @@ await page.route('https://rolodex-api.plannertracker.workers.dev/**', async (rou
   const buf=Buffer.from(await res.arrayBuffer()); const h=Object.fromEntries(res.headers.entries());
   route.fulfill({status:res.status,headers:{...h,'access-control-allow-origin':ORIGIN,'access-control-allow-headers':'*','access-control-allow-methods':'*'},body:buf});
 });
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+let tileHits = 0, tileRef = null;
+await page.route('https://tile.openstreetmap.org/**', (route) => { tileHits++; tileRef = route.request().headers()['referer'] || ''; route.fulfill({ status: 200, contentType: 'image/png', body: PNG }); });
 await page.addInitScript((t)=>{ if(!localStorage.getItem('rolo_session')){ localStorage.setItem('rolo_session',t.session_token); localStorage.setItem('rolo_profile',JSON.stringify({name:t.name||t.email,email:t.email})); } }, ex);
 const step=async(n,fn)=>{ try{ await fn(); console.log('ok  ',n);}catch(e){ console.log('FAIL',n,'-',e.message.split('\n')[0]); await page.screenshot({path:`/tmp/fail-${n.replace(/\W+/g,'_')}.png`}); } };
 await page.goto(ORIGIN+'/');
@@ -37,6 +48,25 @@ await step('add a person', async()=>{
 await page.screenshot({path:'/tmp/s2-person.png'});
 await step('persists after reload (synced)', async()=>{ await page.waitForTimeout(2500); await page.reload(); await page.getByText('Ada').first().waitFor({timeout:8000}); });
 for (const t of ['Review','Groups','More']) await step('tab '+t, async()=>{ await page.getByRole('button',{name:new RegExp(t)}).first().click(); await page.waitForTimeout(300); await page.screenshot({path:`/tmp/s-${t}.png`}); });
+await step('map: address becomes a pin; near-here lists distance', async()=>{
+  await page.getByRole('button',{name:/People/}).first().click();
+  await page.getByText('Ada').first().click();
+  await page.getByText('Edit',{exact:true}).first().click();
+  await page.getByLabel('Address').fill('1 Fictional Way, Van Nuys, CA 91401');
+  await page.getByText('Save',{exact:true}).first().click();
+  await page.getByText('Home',{exact:true}).first().waitFor({timeout:5000});
+  await page.getByRole('button',{name:/Map/}).first().click();
+  await page.locator('.map-pin').first().waitFor({timeout:8000});
+  if (!censusSeen.length) throw new Error('geocoder not asked');
+  if (!tileHits) throw new Error('no tiles requested');
+  if (!/^http/.test(tileRef)) throw new Error('tile request had no Referer: ' + tileRef);
+  await page.getByPlaceholder(/Or an address/).fill('2 Other St, Burbank, CA');
+  await page.getByText('Go',{exact:true}).click();
+  await page.locator('.rows .badge').first().waitFor({timeout:5000});
+  await page.locator('.map-pin').first().click();
+  await page.locator('.map-sel').waitFor({timeout:3000});
+  await page.screenshot({path:'/tmp/s-map.png'});
+});
 await step('import review: edit a headline, then save', async()=>{
   await page.getByRole('button',{name:/More/}).first().click();
   await page.getByText(/^Import people/).first().click();
@@ -49,6 +79,7 @@ await step('import review: edit a headline, then save', async()=>{
   await page.screenshot({path:'/tmp/s-import.png'});
   await page.getByRole('button',{name:/^Save \d+/}).click();
   await page.getByRole('button',{name:/People/}).first().click();
+  await page.getByRole('button',{name:/People/}).first().click();   // second tap returns to the list
   await page.getByText('Sample').first().waitFor({timeout:5000});
 });
 await step('assistant proposal appears, can be reviewed and approved', async()=>{

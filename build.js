@@ -11,7 +11,7 @@ let esbuild;
 for (const p of ['esbuild', path.join(root, 'node_modules/esbuild'), '/opt/npm-tools/node_modules/esbuild']) { try { esbuild = require(p); break; } catch (e) {} }
 if (!esbuild) { console.error('build: esbuild not found — run `npm install` in this folder'); process.exit(1); }
 
-const ORDER = ['platform.js', 'engine.js', 'logic.js', 'photos.js', 'ui-common.jsx', 'screens-people.jsx', 'screens-other.jsx', 'app.jsx'];
+const ORDER = ['platform.js', 'engine.js', 'logic.js', 'photos.js', 'ui-common.jsx', 'screens-people.jsx', 'screens-other.jsx', 'screens-map.jsx', 'app.jsx'];
 const header = `import React, { useState, useEffect, useRef, useMemo, useCallback, useContext } from 'react';
 import { createRoot } from 'react-dom/client';
 `;

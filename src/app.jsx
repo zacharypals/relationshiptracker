@@ -2,7 +2,7 @@
 
 // Set from package.json by build.js (the one place to bump the version). 'dev' only if run unbuilt.
 const APP_VERSION = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : 'dev';
-const TABS = [['people', 'People', '👥'], ['review', 'Review', '🃏'], ['groups', 'Groups', '◎'], ['more', 'More', '⋯']];
+const TABS = [['people', 'People', '👥'], ['review', 'Review', '🃏'], ['map', 'Map', '📍'], ['groups', 'Groups', '◎'], ['more', 'More', '⋯']];
 
 function App() {
   const [people, setPeople] = useSynced('people', {});
@@ -24,7 +24,8 @@ function App() {
   const [online, setOnline] = useState(typeof navigator === 'undefined' || navigator.onLine !== false);
   const [me, setMe] = useState(null);
   const [tab, setTab] = useState('people');
-  const [stacks, setStacks] = useState({ people: [], review: [], groups: [], more: [] });
+  const [stacks, setStacks] = useState({ people: [], review: [], map: [], groups: [], more: [] });
+  const [mapFocus, setMapFocus] = useState(null);
   const savedTimer = useRef(null);
 
   // ── navigation (the browser's back gesture pops our stack) ──
@@ -102,6 +103,26 @@ function App() {
     return () => { window.removeEventListener('online', on); window.removeEventListener('offline', off); };
   }, []);
 
+  // ── addresses → map points (one at a time, only when online; the Worker asks the US Census) ──
+  const geoTried = useRef(new Set()), geoRunning = useRef(false);
+  const [geoTick, setGeoTick] = useState(0);
+  useEffect(() => {
+    if (!authUser || !online || geoRunning.current) return;
+    const todo = Object.values(people).filter((p) => needsGeocode(p) && !geoTried.current.has(p.id + '|' + cleanAddress(p.address)));
+    if (!todo.length) return;
+    geoRunning.current = true;
+    (async () => {
+      for (const p of todo.slice(0, 40)) {
+        const addr = cleanAddress(p.address); geoTried.current.add(p.id + '|' + addr);
+        let geo = null;
+        try { const r = await geocodeAddress(addr); geo = r.found ? { lat: r.lat, lng: r.lng, status: 'ok', for: addr, at: nowIso() } : { status: 'notfound', for: addr, at: nowIso() }; }
+        catch (e) { if (e && e.status === 400) geo = { status: 'notfound', for: addr, at: nowIso() }; else if (e && e.code === 'network') break; }
+        if (geo) setPeople((prev) => (prev[p.id] && cleanAddress(prev[p.id].address) === addr ? { ...prev, [p.id]: { ...prev[p.id], geo, updatedAt: nowIso() } } : prev));
+      }
+      geoRunning.current = false; setGeoTick((t) => t + 1);
+    })();
+  }, [people, authUser, online, geoTick]);
+
   // ── sign-in and first load ──
   const refreshMe = useCallback(async () => { try { setMe(await api('/api/me')); } catch {} }, []);
   async function boot() {
@@ -137,11 +158,12 @@ function App() {
     if (Sync.pendingCount()) await Sync.flush({ manual: true });
     if ((Sync.pendingCount() || Photos.pending()) && !Confirm("Some changes or photos haven't uploaded yet (no connection?).\n\nSigning out removes them from this device. Sign out anyway?")) return;
     try { await api('/auth/logout', { method: 'POST' }); } catch {}
-    Sync.wipeLocal(); clearSession(); clearEmail(); setAuthUser(null); setStacks({ people: [], review: [], groups: [], more: [] });
+    Sync.wipeLocal(); clearSession(); clearEmail(); setAuthUser(null); setStacks({ people: [], review: [], map: [], groups: [], more: [] });
   }
 
   const waiting = Object.values(proposals).filter((p) => p && p.status === 'pending');
-  const D = { people, interactions, groups, reviews, changesets, proposals, waiting, deleteProposal, settings, me, tab, setTab: switchTab, go, back, replaceTop,
+  const showOnMap = (id) => { setMapFocus({ id, n: Date.now() }); switchTab('map'); };
+  const D = { showOnMap, people, interactions, groups, reviews, changesets, proposals, waiting, deleteProposal, settings, me, tab, setTab: switchTab, go, back, replaceTop,
     savePerson, deletePerson, saveInteraction, deleteInteraction, saveGroup, deleteGroup, recordReview, saveSettings, applyImportResult, undoImport, refreshMe, signOut };
 
   if (authLoading) return <div className="splash"><div className="logo">Rolodex</div><div className="muted">Loading…</div></div>;
@@ -165,7 +187,7 @@ function App() {
     else if (top.name === 'review') body = <ReviewScreen only={top.only} title={top.title} />;
     else if (top.name === 'import') body = <ImportScreen />;
     else if (top.name === 'types') body = <TypesScreen />;
-  } else body = tab === 'people' ? <PeopleScreen /> : tab === 'review' ? <ReviewScreen /> : tab === 'groups' ? <GroupsScreen /> : <MoreScreen />;
+  } else body = tab === 'people' ? <PeopleScreen /> : tab === 'review' ? <ReviewScreen /> : tab === 'map' ? <MapScreen focus={mapFocus} /> : tab === 'groups' ? <GroupsScreen /> : <MoreScreen />;
   const editing = top && top.name === 'edit';
   const pending = Sync.pendingCount() + Photos.pending();
   return (

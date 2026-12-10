@@ -264,3 +264,35 @@ test('propose_changes: bad or oversized input is refused, and too many waiting p
   assert.equal((await tool(env, k.key, 'propose_changes', { import: goodImport })).isError, true);
   assert.equal((await rpc(env, k.key, 'tools/call', { name: 'nope', arguments: {} })).data.error.code, -32602);
 });
+
+test('geocode: needs a session, checks the address, and asks only the Census geocoder', async () => {
+  const env = makeEnv();
+  const t = (await signIn(env, 'zach@example.com')).session_token;
+  const prev = globalThis.fetch; const seen = []; let mode = 'ok';
+  globalThis.fetch = async (input, init) => {
+    const url = typeof input === 'string' ? input : input.url;
+    if (!url.startsWith('https://geocoding.geo.census.gov/')) return prev(input, init);
+    seen.push(url);
+    if (mode === 'down') return new Response('nope', { status: 500 });
+    if (mode === 'none') return Response.json({ result: { addressMatches: [] } });
+    return Response.json({ result: { addressMatches: [{ matchedAddress: '1 MAIN ST, VAN NUYS, CA, 91401', coordinates: { x: -118.44912345, y: 34.18654321 } }] } });
+  };
+  try {
+    assert.equal((await call(env, 'GET', '/api/geocode?address=1%20Main%20St')).status, 401);
+    assert.equal((await call(env, 'GET', '/api/geocode?address=', { token: t })).status, 400);
+    assert.equal((await call(env, 'GET', '/api/geocode?address=' + 'x'.repeat(201), { token: t })).status, 400);
+    assert.equal(seen.length, 0);
+    const ok = await call(env, 'GET', '/api/geocode?address=' + encodeURIComponent('1 Main St, Van Nuys, CA'), { token: t });
+    assert.equal(ok.status, 200);
+    assert.deepEqual([ok.data.found, ok.data.lat, ok.data.lng], [true, 34.18654, -118.44912]);
+    const u = new URL(seen[0]);
+    assert.equal(u.searchParams.get('address'), '1 Main St, Van Nuys, CA');
+    assert.equal(u.searchParams.get('format'), 'json');
+    mode = 'none';
+    assert.deepEqual((await call(env, 'GET', '/api/geocode?address=Nowhere%20Land%20123', { token: t })).data, { found: false });
+    mode = 'down';
+    const bad = await call(env, 'GET', '/api/geocode?address=1%20Main%20St', { token: t });
+    assert.equal(bad.status, 502);
+    assert.equal(bad.data.error, 'geocoder_unavailable');
+  } finally { globalThis.fetch = prev; }
+});

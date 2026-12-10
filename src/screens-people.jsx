@@ -106,6 +106,14 @@ function PersonScreen({ id }) {
         {(lc.outreach || lc.twoWay || lc.passive) ? <>{lcLine('You last reached out', lc.outreach)}{lcLine('Last real back-and-forth', lc.twoWay)}{lcLine('Last passive (likes, follows)', lc.passive)}</> : <div className="muted">No contact logged yet.</div>}
       </Section>
 
+      {cleanAddress(p.address) && (
+        <Section title="Home">
+          <div>{cleanAddress(p.address)}</div>
+          {geoStatus(p) === 'ok' && <button className="link" onClick={() => D.showOnMap(id)}>Show on map</button>}
+          {geoStatus(p) === 'pending' && <div className="muted">Finding this on the map…</div>}
+          {geoStatus(p) === 'notfound' && <div className="warn small">Could not find this address. Add the city and state.</div>}
+        </Section>
+      )}
       {(h.where || h.how || h.when || (h.introducedBy && h.introducedBy.name)) && (
         <Section title="How we met"><div>{[h.how, h.where].filter(Boolean).join(' · ')}{h.when && fmtFuzzy(h.when) ? <span className="muted"> · {fmtFuzzy(h.when)}</span> : null}</div>{h.introducedBy && h.introducedBy.name && <div className="muted">Introduced by {h.introducedBy.name}</div>}</Section>
       )}
@@ -228,6 +236,7 @@ function EditScreen({ id }) {
     doc.name = name;
     if (Object.keys(name).length) delete doc.nameUnknown;
     if (!Object.keys(name).length && !doc.nameUnknown && !(doc.headline || '').trim() && !(doc.photos || []).length) { toast('Add a name, a photo, or tick “I don’t remember their name”.'); return; }
+    doc.address = cleanAddress(doc.address); if (!doc.address) { delete doc.address; delete doc.geo; }
     for (const k of ['headline', 'notes']) if (!(doc[k] || '').trim()) delete doc[k]; else doc[k] = doc[k].trim();
     for (const k of ['work', 'howMet']) { const o = { ...(doc[k] || {}) }; for (const x of Object.keys(o)) if (o[x] === '' || o[x] === undefined) delete o[x]; if (Object.keys(o).length) doc[k] = o; else delete doc[k]; }
     for (const k of ['projects', 'connections', 'links', 'workingOn', 'memorableConversations', 'memorableThings', 'memoryCues', 'interests', 'tags', 'groupIds']) {
@@ -268,6 +277,9 @@ function EditScreen({ id }) {
         <Field label="Company"><input value={(p.work || {}).company || ''} onChange={(e) => setIn('work', { company: e.target.value })} /></Field>
         <h4>Projects & credits</h4>
         <ListEditor items={p.projects} onChange={(projects) => set({ projects })} addLabel="Add project" fields={[{ key: 'title', placeholder: 'Title' }, { key: 'role', placeholder: 'Role' }, { key: 'year', placeholder: 'Year' }]} />
+      </Section>
+      <Section title="Home address">
+        <Field label="Address" hint="Include city and state. Sent to the US Census geocoder to find the spot on the map."><input value={p.address || ''} onChange={(e) => set({ address: e.target.value })} placeholder="123 Main St, Van Nuys, CA 91401" autoComplete="off" /></Field>
       </Section>
       <Section title="How we met">
         <Field label="Where"><input value={(p.howMet || {}).where || ''} onChange={(e) => setIn('howMet', { where: e.target.value })} /></Field>
