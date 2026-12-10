@@ -1,5 +1,5 @@
-:root{--bg:#f6f1ea;--panel:#fffdf9;--ink:#2f2923;--muted:#7a6f63;--line:#e6ddd0;--accent:#8a4b3c;--accent-ink:#fff;--warn:#b26a00;--bad:#b3261e;--ok:#2e7d4f;--radius:14px;--sat:env(safe-area-inset-top);--sab:env(safe-area-inset-bottom)}
-@media(prefers-color-scheme:dark){:root{--bg:#1b1814;--panel:#26211c;--ink:#efe8de;--muted:#a1968a;--line:#3a332b;--accent:#d08a77;--accent-ink:#1b1814}}
+:root{--bg:#f6f1ea;--panel:#fffdf9;--ink:#2f2923;--muted:#7a6f63;--line:#e6ddd0;--accent:#b4501a;--accent-ink:#fff;--warn:#b26a00;--bad:#b3261e;--ok:#2e7d4f;--radius:14px;--sat:env(safe-area-inset-top);--sab:env(safe-area-inset-bottom)}
+@media(prefers-color-scheme:dark){:root{--bg:#1b1814;--panel:#26211c;--ink:#efe8de;--muted:#a1968a;--line:#3a332b;--accent:#e8772e;--accent-ink:#1b1814}}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
 #root,.app{height:100%}

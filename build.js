@@ -25,7 +25,7 @@ const nodePaths = [path.join(root, 'node_modules'), '/opt/npm-tools/node_modules
 const result = esbuild.buildSync({
   stdin: { contents: header + body + footer, resolveDir: root, loader: 'jsx', sourcefile: 'rolodex-bundle.jsx' },
   bundle: true, minify: true, format: 'iife', target: 'es2020', write: false, nodePaths, legalComments: 'none',
-  define: { 'process.env.NODE_ENV': '"production"' },
+  define: { 'process.env.NODE_ENV': '"production"', __APP_VERSION__: JSON.stringify(require('./package.json').version) },
 });
 const js = result.outputFiles[0].text;
 const css = fs.readFileSync(path.join(root, 'src', 'styles.css'), 'utf8');
@@ -35,4 +35,4 @@ fs.writeFileSync(path.join(root, 'app.css'), css);
 let html = fs.readFileSync(path.join(root, 'src', 'index.template.html'), 'utf8');
 html = html.replace('{{HASH}}', hash).replace('{{HASH}}', hash);
 fs.writeFileSync(path.join(root, 'index.html'), html);
-console.log(`built index.html + app.js (${(js.length / 1024).toFixed(0)} KB) + app.css (${(css.length / 1024).toFixed(0)} KB) — ${hash}`);
+console.log(`v${require('./package.json').version}: built index.html + app.js (${(js.length / 1024).toFixed(0)} KB) + app.css (${(css.length / 1024).toFixed(0)} KB) — ${hash}`);

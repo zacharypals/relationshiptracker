@@ -14,7 +14,7 @@ const ex = await worker.fetch(new Request('https://api.test/auth/exchange',{meth
 const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.png':'image/png'};
 const srv = http.createServer((q,s)=>{ let p=q.url.split('?')[0]; if(p==='/')p='/index.html'; const f=path.join(root,p); if(!f.startsWith(root)||!fs.existsSync(f)){s.writeHead(404);return s.end();} s.writeHead(200,{'content-type':mime[path.extname(f)]||'text/plain'}); s.end(fs.readFileSync(f)); }).listen(8123);
 const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args:['--no-sandbox'] });
-const ctx = await browser.newContext({ viewport:{width:390,height:800}, serviceWorkers:'block', permissions:[] });
+const ctx = await browser.newContext({ viewport:{width:390,height:800}, serviceWorkers:'block', permissions:[], colorScheme: process.env.DARK ? 'dark' : 'light' });
 const page = await ctx.newPage();
 const errors=[]; page.on('pageerror',e=>errors.push('pageerror: '+e.message)); page.on('console',m=>{ if(m.type()==='error') errors.push('console: '+m.text()); });
 await page.route('https://rolodex-api.plannertracker.workers.dev/**', async (route)=>{

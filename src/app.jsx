@@ -1,6 +1,7 @@
 // App shell: data, actions, sign-in, navigation, sync status.
 
-const APP_VERSION = '0.1.0';
+// Set from package.json by build.js (the one place to bump the version). 'dev' only if run unbuilt.
+const APP_VERSION = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : 'dev';
 const TABS = [['people', 'People', '👥'], ['review', 'Review', '🃏'], ['groups', 'Groups', '◎'], ['more', 'More', '⋯']];
 
 function App() {

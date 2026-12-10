@@ -25,7 +25,7 @@ function PeopleScreen() {
   const groups = Object.values(D.groups).filter((g) => !g.mergedInto).sort((a, b) => a.name.localeCompare(b.name));
   return (
     <div className="screen">
-      <Header title="People" sub={all.length ? all.length + (all.length === 1 ? ' person' : ' people') : ''} right={<button className="btn small" onClick={() => D.go({ name: 'edit', id: null })}>+ Add</button>} />
+      <Header title="People" sub={(all.length ? all.length + (all.length === 1 ? ' person' : ' people') + ' · ' : '') + 'v' + APP_VERSION} right={<button className="btn small" onClick={() => D.go({ name: 'edit', id: null })}>+ Add</button>} />
       <div className="searchbar">
         <input type="search" placeholder="Search names, jobs, where you met, jokes…" value={q} onChange={(e) => setQ(e.target.value)} />
       </div>

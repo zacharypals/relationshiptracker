@@ -291,3 +291,13 @@ test('typed dates become fuzzy dates and back', () => {
   assert.equal(L.fuzzyToText({ value: '2024-03', precision: 'month' }), '2024-03');
   assert.equal(L.fuzzyToText({ precision: 'unknown', text: 'last summer' }), 'last summer');
 });
+
+import { readFileSync as _rf } from 'node:fs';
+test('version: package.json is MAJOR.MINOR.PATCH and the changelog names it', () => {
+  const root = new URL('..', import.meta.url);
+  const v = JSON.parse(_rf(new URL('package.json', root), 'utf8')).version;
+  assert.match(v, /^\d+\.\d+\.\d+$/);
+  assert.ok(_rf(new URL('CHANGELOG.md', root), 'utf8').includes('## App ' + v));
+  const w = _rf(new URL('worker/src/index.js', root), 'utf8').match(/WORKER_VERSION = '(\d+\.\d+\.\d+)'/);
+  assert.ok(w, 'worker version is MAJOR.MINOR.PATCH');
+});
