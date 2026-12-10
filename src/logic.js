@@ -195,19 +195,21 @@ function setPrimaryPhoto(photos, id) { return (photos || []).map((x) => ({ ...x,
 
 // ── Flashcards: generated from profiles, never stored. Only review state is stored (collection `reviews`). ──
 const CARD_LABELS = { face_to_name: 'Who is this?', face_to_work: 'What do they do?', face_to_how_met: 'How did you meet?', name_to_face: 'Picture this person', thing_to_person: 'Whose is this?' };
-function cardsForPerson(p) {
+// extra=false: one face card per person (its back holds name, job, how you met) plus memorable things.
+// extra=true: also separate cards for job, how you met, and name-to-face.
+function cardsForPerson(p, extra = true) {
   if (!p || p.mergedInto) return [];
   const out = [];
   const photo = primaryPhoto(p);
   const w = p.work || {}, h = p.howMet || {};
   const add = (type, thing) => out.push({ id: thing ? `${p.id}:thing:${thing.id}` : `${p.id}:${type}`, personId: p.id, type, thingId: thing ? thing.id : undefined });
-  if (photo && hasName(p)) { add('face_to_name'); add('name_to_face'); }
-  if (photo && (w.profession || w.company || p.headline)) add('face_to_work');
-  if (photo && (h.how || h.where)) add('face_to_how_met');
+  if (photo && hasName(p)) { add('face_to_name'); if (extra) add('name_to_face'); }
+  if (extra && photo && (w.profession || w.company || p.headline)) add('face_to_work');
+  if (extra && photo && (h.how || h.where)) add('face_to_how_met');
   if (hasName(p)) (p.memorableThings || []).forEach((t) => { if (t && t.id && t.text) add('thing_to_person', t); });
   return out;
 }
-function allCards(people) { return Object.values(people || {}).flatMap(cardsForPerson); }
+function allCards(people, extra = true) { return Object.values(people || {}).flatMap((p) => cardsForPerson(p, extra)); }
 
 // Fixed ladder for phase 1 (real spaced repetition can replace this later; the stored fields leave room).
 const REVIEW_LADDER = [1, 3, 7, 14, 30, 60, 120];
@@ -711,8 +713,8 @@ function studyPeople(selection, people, interactions, settings) {
   return out;
 }
 // mode 'due': due cards (most overdue first), then never-seen cards shuffled. mode 'all': every card, shuffled. limit null = no cap.
-function buildDeck(people, reviews, { only = null, mode = 'due', limit = null, now = Date.now() } = {}) {
-  const cards = allCards(people).filter((c) => !only || only.has(c.personId));
+function buildDeck(people, reviews, { only = null, mode = 'due', limit = null, now = Date.now(), extra = true } = {}) {
+  const cards = allCards(people, extra).filter((c) => !only || only.has(c.personId));
   const shuffle = (a) => a.map((c) => [Math.random(), c]).sort((x, y) => x[0] - y[0]).map((x) => x[1]);
   const due = [], fresh = [], rest = [];
   for (const c of cards) {
