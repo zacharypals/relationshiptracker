@@ -23,3 +23,12 @@ Repo Settings → Pages → deploy from the main branch, root folder. On her iPh
 ## Notes
 - Nightly backup writes JSON (not photos) to a "Rolodex Backups" folder in her Drive. Photos live in R2 only.
 - Tests: `npm test`. Browser smoke test: `npm run smoke`.
+
+## Assistant access (Claude connector)
+Lets an assistant send people to add or update. It can only send proposals; the user approves each one in the app, and Undo reverses it.
+1. Deploy the Worker with the newest code: `git pull`, then in `worker/`: `npx wrangler d1 migrations apply rolodex-db --remote` and `npx wrangler deploy`.
+2. In the app: More → Assistant access → name the key → Make a key → Copy address (shown once).
+3. In Claude: Settings → Connectors → Add custom connector → paste the address as the URL; leave sign-in fields empty.
+4. Proposals appear in More → Import people → Waiting for your approval (a dot shows on the More tab).
+Remove a key in the same section to cut off access at once. Removing an email from `ALLOWED_EMAILS` and redeploying also blocks that person's keys.
+Limits: 50 people per proposal, 20 waiting proposals, 5 active keys per person.
