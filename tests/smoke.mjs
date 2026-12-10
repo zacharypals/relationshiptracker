@@ -37,5 +37,19 @@ await step('add a person', async()=>{
 await page.screenshot({path:'/tmp/s2-person.png'});
 await step('persists after reload (synced)', async()=>{ await page.waitForTimeout(2500); await page.reload(); await page.getByText('Ada').first().waitFor({timeout:8000}); });
 for (const t of ['Review','Groups','More']) await step('tab '+t, async()=>{ await page.getByRole('button',{name:new RegExp(t)}).first().click(); await page.waitForTimeout(300); await page.screenshot({path:`/tmp/s-${t}.png`}); });
+await step('import review: edit a headline, then save', async()=>{
+  await page.getByRole('button',{name:/More/}).first().click();
+  await page.getByText('Import from ChatGPT',{exact:true}).first().click();
+  await page.locator('textarea').first().fill(JSON.stringify({"schema": "relationship-app-import", "version": 1, "sourceLabel": "Test import (fictional)", "people": [{"ref": "tmp-1", "action": "create", "match": {"names": ["Test Person One"]}, "fields": {"name": {"first": "Test", "last": "Person One"}, "headline": "Fictional person for tests", "interests": ["chess"]}, "source": {"note": "test"}}, {"ref": "tmp-2", "action": "create", "match": {"names": ["Sample Two"]}, "fields": {"name": {"first": "Sample", "last": "Two"}, "headline": "Another fictional person"}, "source": {"note": "test"}}], "skipped": [{"name": "Nobody", "reason": "fictional"}]}));
+  await page.getByRole('button',{name:'Review',exact:true}).last().click();
+  await page.getByText('Edit',{exact:true}).first().click();
+  await page.getByLabel('Headline').fill('Edited headline XYZ');
+  await page.getByText('Close',{exact:true}).first().click();
+  await page.getByText('Edited headline XYZ').first().waitFor({timeout:3000});
+  await page.screenshot({path:'/tmp/s-import.png'});
+  await page.getByRole('button',{name:/^Save \d+/}).click();
+  await page.getByRole('button',{name:/People/}).first().click();
+  await page.getByText('Sample').first().waitFor({timeout:5000});
+});
 console.log(errors.length? 'ERRORS:\n'+[...new Set(errors)].join('\n') : 'no page errors');
 await browser.close(); srv.close();

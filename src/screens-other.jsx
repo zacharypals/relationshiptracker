@@ -166,6 +166,8 @@ function ImportScreen() {
     pl.entries.forEach((e) => { c[e.ref] = matchCandidates(e, D.people); d[e.ref] = defaultDecision(e, c[e.ref]); if (d[e.ref].mode === 'ask') d[e.ref] = { mode: 'create', suggest: d[e.ref].personId }; });
     setErr(''); setPlan(pl); setWarns(w.slice(0, 20)); setCands(c); setDec(d); setDropped({}); setReplace({}); setAddAnyway({}); setNewTypes({});
   };
+  // Small fixes before saving: change an entry's fields in the review plan (item indexes stay the same, so unticked items stay unticked).
+  const editEntry = (ref, fn) => setPlan((pl) => ({ ...pl, entries: pl.entries.map((e) => (e.ref === ref ? fn(JSON.parse(JSON.stringify(e))) : e)) }));
   const setMode = (ref, mode, personId) => setDec((d) => ({ ...d, [ref]: { ...d[ref], mode, personId: personId || d[ref].personId || d[ref].suggest } }));
   const unknownTypes = useMemo(() => {
     if (!plan) return [];
@@ -202,7 +204,7 @@ function ImportScreen() {
           <h2>{plan.sourceLabel}</h2>
           <p className="muted">{plan.entries.length} {plan.entries.length === 1 ? 'person' : 'people'}{plan.skipped.length ? `, ${plan.skipped.length} mentioned but not added` : ''}. Check each one, then save.</p>
           {warns.length > 0 && <details className="warn"><summary>{warns.length} thing(s) were cleaned up</summary><ul>{warns.map((w, i) => <li key={i}>{w}</li>)}</ul></details>}
-          {plan.entries.map((e) => <ImportEntry key={e.ref} e={e} cands={cands[e.ref] || []} dec={dec[e.ref] || { mode: 'create' }} setMode={(m, pid) => setMode(e.ref, m, pid)}
+          {plan.entries.map((e) => <ImportEntry key={e.ref} e={e} edit={(fn) => editEntry(e.ref, fn)} cands={cands[e.ref] || []} dec={dec[e.ref] || { mode: 'create' }} setMode={(m, pid) => setMode(e.ref, m, pid)}
             dropped={dropped[e.ref] || {}} setDropped={(f) => setDropped((d) => ({ ...d, [e.ref]: f(d[e.ref] || {}) }))}
             replace={replace[e.ref] || {}} setReplace={(f) => setReplace((d) => ({ ...d, [e.ref]: f(d[e.ref] || {}) }))} people={D.people} />)}
           {plan.skipped.length > 0 && (
@@ -216,10 +218,29 @@ function ImportScreen() {
     </div>
   );
 }
-function ImportEntry({ e, cands, dec, setMode, dropped, setDropped, replace, setReplace, people }) {
+const CARD_LIST_LABELS = { projects: 'Project', memoryCues: 'Memory cue', memorableThings: 'Memorable thing', workingOn: 'Working on', memorableConversations: 'Conversation', reconnectIdeas: 'Reconnect idea' };
+function ImportEntry({ e, edit, cands, dec, setMode, dropped, setDropped, replace, setReplace, people }) {
   const f = e.fields;
   const nm = [(f.name || {}).first, (f.name || {}).last].filter(Boolean).join(' ') || e.match.names[0] || 'Unnamed';
   const target = dec.mode === 'update' ? people[dec.personId] : null;
+  const [editing, setEditing] = useState(false);
+  const setF = (k, v) => edit((x) => { if (v === '' || v === undefined) delete x.fields[k]; else x.fields[k] = v; return x; });
+  const setName = (k, v) => edit((x) => { x.fields.name = { ...(x.fields.name || {}), [k]: v }; if (!v) delete x.fields.name[k]; return x; });
+  const setItem = (list, i, key, v) => edit((x) => { x.fields[list][i][key] = v; return x; });
+  const setIx = (i, v) => edit((x) => { x.interactions[i].note = v; return x; });
+  const ITEM_KEY = { projects: 'title', memoryCues: 'text', memorableThings: 'text', workingOn: 'text', memorableConversations: 'text', reconnectIdeas: 'text' };
+  const editor = (
+    <div className="editbox">
+      <div className="two"><Field label="First name"><input value={(f.name || {}).first || ''} onChange={(ev) => setName('first', ev.target.value)} /></Field><Field label="Last name"><input value={(f.name || {}).last || ''} onChange={(ev) => setName('last', ev.target.value)} /></Field></div>
+      <Field label="Nickname"><input value={(f.name || {}).nickname || ''} onChange={(ev) => setName('nickname', ev.target.value)} /></Field>
+      <Field label="Headline"><input value={f.headline || ''} onChange={(ev) => setF('headline', ev.target.value)} /></Field>
+      {Object.keys(ITEM_KEY).map((list) => (f[list] || []).map((x, i) => <Field key={list + i} label={CARD_LIST_LABELS[list]}><input value={x[ITEM_KEY[list]] || ''} onChange={(ev) => setItem(list, i, ITEM_KEY[list], ev.target.value)} /></Field>))}
+      {(f.connections || []).map((x, i) => <div className="two" key={'c' + i}><Field label="Knows"><input value={x.name || ''} onChange={(ev) => setItem('connections', i, 'name', ev.target.value)} /></Field><Field label="Relationship"><input value={x.relationship || ''} onChange={(ev) => setItem('connections', i, 'relationship', ev.target.value)} /></Field></div>)}
+      <Field label="Notes"><textarea rows="2" value={f.notes || ''} onChange={(ev) => setF('notes', ev.target.value)} /></Field>
+      {e.interactions.map((it, i) => <Field key={'i' + i} label={`Interaction ${i + 1}: ${it.type}`}><input value={it.note || ''} onChange={(ev) => setIx(i, ev.target.value)} /></Field>)}
+      <button className="btn ghost" onClick={() => setEditing(false)}>Done editing</button>
+    </div>
+  );
   const itemRows = (list, render) => (f[list] || []).map((x, i) => {
     const off = dropped[`${list}:${i}`];
     return <li key={list + i} className={(x.private ? 'priv ' : '') + (off ? 'off' : '')}><label className="inline"><input type="checkbox" checked={!off} onChange={(ev) => setDropped((d) => ({ ...d, [`${list}:${i}`]: !ev.target.checked }))} /> {render(x)}{x.private && <span className="badge">private — review</span>}</label></li>;
@@ -234,11 +255,13 @@ function ImportEntry({ e, cands, dec, setMode, dropped, setDropped, replace, set
   return (
     <section className={'card import-entry' + (dec.mode === 'skip' ? ' off' : '')}>
       <div className="card-head"><h3>{nm}</h3>
+        {dec.mode !== 'skip' && <button className="link" onClick={() => setEditing(!editing)}>{editing ? 'Close' : 'Edit'}</button>}
         <select value={dec.mode} onChange={(ev) => setMode(ev.target.value)}><option value="create">Add as new</option>{(target || cands.length > 0) && <option value="update">Update existing</option>}<option value="skip">Skip</option></select></div>
       {dec.mode !== 'skip' && cands.length > 0 && (
         <div className="matchbox">{dec.mode === 'update' ? 'Updating:' : 'Possible match:'} <select value={dec.personId || dec.suggest || cands[0].person.id} onChange={(ev) => setMode('update', ev.target.value)}>{cands.map((c) => <option key={c.person.id} value={c.person.id}>{displayName(c.person)} — {c.why}</option>)}</select></div>
       )}
-      {f.headline && <div><b>{f.headline}</b></div>}
+      {editing && editor}
+      {!editing && f.headline && <div><b>{f.headline}</b></div>}
       {clash('headline', 'Headline', f.headline)}
       {f.work && <div>{[f.work.title || f.work.profession, f.work.company].filter(Boolean).join(' at ')}</div>}
       {f.work && clash('work.profession', 'Profession', f.work.profession)}

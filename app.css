@@ -54,3 +54,4 @@ textarea{min-height:80px;resize:vertical}
 .list-editor .li{display:flex;gap:6px;margin-bottom:6px;align-items:center}.inline{display:inline-flex;gap:4px;white-space:nowrap;align-items:center}.inline input{width:auto}
 .timeline .tl-top{display:flex;justify-content:space-between}.prewrap{white-space:pre-wrap}.photo-row,.thumbs{display:flex;gap:8px;flex-wrap:wrap}.thumb-md{width:96px;height:96px;border-radius:10px}.thumb-sm{width:56px;height:56px;border-radius:8px}
 .add-photo{display:grid;place-items:center;width:96px;height:96px;border:2px dashed var(--line);border-radius:10px;color:var(--muted);cursor:pointer}
+.editbox{border:1px dashed var(--line);border-radius:10px;padding:8px 10px;margin:8px 0}.import-entry .card-head{gap:8px}
