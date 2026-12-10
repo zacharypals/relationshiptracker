@@ -87,6 +87,34 @@ await step('study: setup screen, then a flipping card', async()=>{
   await page.getByRole('button',{name:'Easy'}).click();
   await page.getByTestId('flashcard').waitFor({timeout:3000}).catch(()=>{});
 });
+await step('profile: before-you-see-them section and Study button', async()=>{
+  await page.evaluate(() => {
+    const k = 'rolo_people', m = JSON.parse(localStorage.getItem(k) || '{}');
+    m.p_study1.workingOn = [{ id: 'w1', text: 'A fictional showcase' }]; localStorage.setItem(k, JSON.stringify(m));
+  });
+  await page.reload();
+  await page.getByRole('button',{name:/People/}).first().click(); await page.getByRole('button',{name:/People/}).first().click();
+  await page.getByText('Cardy').first().click();
+  await page.getByText('Before you see them',{exact:true}).first().waitFor({timeout:5000});
+  await page.getByText('A fictional showcase').first().waitFor({timeout:3000});
+  await page.screenshot({path:'/tmp/s-brief.png'});
+  await page.getByRole('button',{name:'Study',exact:true}).click();
+  await page.getByTestId('flashcard').waitFor({timeout:4000});
+  await page.getByText('End',{exact:true}).first().click();
+  await page.getByText('Before you see them',{exact:true}).first().waitFor({timeout:3000});   // End returns to the profile
+});
+await step('study setup: choose specific people', async()=>{
+  await page.getByRole('button',{name:/Review/}).first().click();
+  await page.getByText('Choose people…').waitFor({timeout:4000});
+  await page.getByText('Choose people…').click();
+  await page.getByLabel('Cardy Fictional').check().catch(async()=>{ await page.getByText('Cardy Fictional').first().click(); });
+  await page.getByRole('button',{name:/^Done/}).click();
+  await page.getByText(/1 chosen/).waitFor({timeout:3000});
+  await page.screenshot({path:'/tmp/s-choose.png'});
+  await page.getByRole('button',{name:/^Begin study session/}).click();
+  await page.getByTestId('flashcard').waitFor({timeout:3000});
+  await page.getByText('End',{exact:true}).first().click();
+});
 await step('import review: edit a headline, then save', async()=>{
   await page.getByRole('button',{name:/More/}).first().click();
   await page.getByText(/^Import people/).first().click();

@@ -6,7 +6,7 @@
 const studyMemo = { session: null };
 const STUDY_DEFAULT = { who: ['everyone'], mode: 'due', count: 15, all: false, extra: true };
 
-function ReviewScreen({ only, title }) {
+function ReviewScreen({ only, mode: onlyMode, title }) {
   const D = useData();
   const [setup, setSetup] = useStorage(lsKey('study_setup'), STUDY_DEFAULT);
   const [session, setSessionState] = useState(only ? null : studyMemo.session);
@@ -17,15 +17,15 @@ function ReviewScreen({ only, title }) {
 
   const start = (sel, limit, mode, extra = setup.extra !== false) => {
     const people = studyPeople(sel, D.people, D.interactions, D.settings);
-    const deck = buildDeck(D.people, D.reviews, { only: only ? new Set(only) : people, mode, limit, extra });
+    const deck = buildDeck(D.people, D.reviews, { only: only ? new Set(only) : people, mode, limit, extra, interactions: D.interactions, settings: D.settings });
     before.current = {};
     setSession({ cards: deck.cards, idx: 0, shown: false, results: {}, setup: { sel, limit, mode, extra } });
   };
-  useEffect(() => { if (only && !session) start(['everyone'], defaultSize, 'due', true); }, []);
+  useEffect(() => { if (only && !session) start(['everyone'], onlyMode === 'all' ? null : defaultSize, onlyMode || 'due', true); }, []);
 
   if (!session) return <StudySetup setup={setup} setSetup={setSetup} start={start} />;
   const { cards, idx, shown, results } = session;
-  const end = () => { setSession(null); };
+  const end = () => { if (only) D.back(); else setSession(null); };
   const stats = Object.values(results).reduce((t, r) => ({ ...t, [r]: t[r] + 1 }), { easy: 0, struggled: 0, forgot: 0 });
   const rated = Object.keys(results).length;
 
@@ -68,6 +68,7 @@ function ReviewScreen({ only, title }) {
     front = face;
     backSide = <><h2>{fullName(p) || displayName(p)}</h2>{p.name && p.name.pronunciation && <div className="muted">say: {p.name.pronunciation}</div>}{p.headline && <div>{p.headline}</div>}{richBack && job && job !== p.headline && <div>{job}</div>}{richBack && met && met !== p.headline && <div className="muted">Met: {met}{h.when && fmtFuzzy(h.when) ? ' · ' + fmtFuzzy(h.when) : ''}</div>}{richBack && (p.memoryCues || []).slice(0, 3).map((c) => <div key={c.id} className="muted">{c.text}</div>)}</>;
   }
+  else if (card.type === 'briefing') { front = <>{face}<h2>{displayName(p)}</h2></>; backSide = <BriefBody brief={personBrief(p, interactionsOf(p.id, D.interactions), D.settings)} />; }
   else if (card.type === 'face_to_work') { front = face; backSide = <><h2>{[w.title || w.profession, w.company].filter(Boolean).join(' at ') || p.headline}</h2>{p.headline && (w.title || w.profession || w.company) && <div className="muted">{p.headline}</div>}<div className="muted">{displayName(p)}</div></>; }
   else if (card.type === 'face_to_how_met') { front = face; backSide = <><h2>{[h.how, h.where].filter(Boolean).join(' · ')}</h2>{h.when && fmtFuzzy(h.when) && <div className="muted">{fmtFuzzy(h.when)}</div>}<div className="muted">{displayName(p)}</div></>; }
   else if (card.type === 'name_to_face') { front = <h2 className="bigname">{fullName(p)}</h2>; backSide = <>{face}{(p.memoryCues || []).map((c) => <div key={c.id} className="muted">{c.text}</div>)}</>; }
@@ -100,23 +101,28 @@ function StudySetup({ setup, setSetup, start }) {
   const groups = Object.values(D.groups).filter((g) => g && !g.mergedInto).sort((a, b) => a.name.localeCompare(b.name));
   const tiles = [['everyone', 'Everyone'], ['recent', 'Recently added'], ['contact', 'Longest since contact'], ...groups.map((g) => ['group:' + g.id, g.name])];
   const valid = new Set(tiles.map((t) => t[0]));
-  const who = (setup.who || []).filter((k) => valid.has(k)); const sel = who.length ? who : ['everyone'];
+  const [choosing, setChoosing] = useState(false);
+  const who = (setup.who || []).filter((k) => valid.has(k) || (k.startsWith('person:') && D.people[k.slice(7)] && !D.people[k.slice(7)].mergedInto)); const sel = who.length ? who : ['everyone'];
+  const chosen = sel.filter((k) => k.startsWith('person:'));
   const mode = setup.mode === 'all' ? 'all' : 'due';
   const extra = setup.extra !== false;
-  const countFor = (keys) => buildDeck(D.people, D.reviews, { only: studyPeople(keys, D.people, D.interactions, D.settings), mode, extra }).cards.length;
+  const deckOpts = { interactions: D.interactions, settings: D.settings };
+  const countFor = (keys) => buildDeck(D.people, D.reviews, { only: studyPeople(keys, D.people, D.interactions, D.settings), mode, extra, ...deckOpts }).cards.length;
   const total = countFor(sel);
   const n = setup.all ? total : Math.max(1, Math.min(setup.count || 15, total || 1));
   const toggle = (k) => { const on = sel.includes(k); let next = on ? sel.filter((x) => x !== k) : [...sel, k]; if (!next.length) next = ['everyone']; setSetup({ ...setup, who: next }); };
-  const anyCards = buildDeck(D.people, D.reviews, { mode: 'all', extra }).total;
+  const anyCards = buildDeck(D.people, D.reviews, { mode: 'all', extra, ...deckOpts }).total;
   return (
     <div className="screen study"><Header title="Study" sub="Choose who to practice" />
       {anyCards === 0 ? <div className="empty"><h2>No cards yet</h2><p>Cards appear for people who have a photo and a name. Add photos to the people you want to remember.</p></div> : <>
         <Section title="1. Who">
           <div className="tiles">{tiles.map(([k, label]) => { const c = countFor([k]); const on = sel.includes(k);
-            const why = c > 0 ? '' : (buildDeck(D.people, D.reviews, { only: studyPeople([k], D.people, D.interactions, D.settings), mode: 'all', extra }).total > 0 ? 'Nothing due. Try All cards.' : 'No cards: people need a photo and a name.');
+            const why = c > 0 ? '' : (buildDeck(D.people, D.reviews, { only: studyPeople([k], D.people, D.interactions, D.settings), mode: 'all', extra, ...deckOpts }).total > 0 ? 'Nothing due. Try All cards.' : 'No cards: people need a photo and a name.');
             return (
             <button key={k} className={'set-tile' + (on ? ' on' : '')} aria-pressed={on} disabled={c === 0 && !on} onClick={() => toggle(k)}><span className="st-name">{label}</span><span className="st-count">{c} {c === 1 ? 'card' : 'cards'}</span>{why && <span className="st-why">{why}</span>}</button>); })}</div>
+          <div className="tiles" style={{ marginTop: 8 }}><button className={'set-tile' + (chosen.length ? ' on' : '')} aria-pressed={chosen.length > 0} onClick={() => setChoosing(true)}><span className="st-name">Choose people…</span><span className="st-count">{chosen.length ? chosen.length + ' chosen · ' + countFor(chosen) + ' cards' : 'Pick by name'}</span></button></div>
           <div className="hint">Pick one or more. Recently added and Longest since contact each use 20 people.</div>
+          {choosing && <ChoosePeople chosen={chosen} onClose={() => setChoosing(false)} onDone={(ids) => { const rest = sel.filter((k) => !k.startsWith('person:') && !(ids.length && k === 'everyone')); const next = [...rest, ...ids.map((i) => 'person:' + i)]; setSetup({ ...setup, who: next.length ? next : ['everyone'] }); setChoosing(false); }} cardCount={(id) => buildDeck(D.people, D.reviews, { only: new Set([id]), mode, extra, ...deckOpts }).cards.length} />}
         </Section>
         <Section title="2. Which cards">
           <div className="seg"><button className={mode === 'due' ? 'on' : ''} onClick={() => setSetup({ ...setup, mode: 'due' })}>Due and new</button><button className={mode === 'all' ? 'on' : ''} onClick={() => setSetup({ ...setup, mode: 'all' })}>All cards</button></div>
@@ -142,7 +148,7 @@ function StudySetup({ setup, setSetup, start }) {
 function PrivateBlur({ on, children }) {
   const [open, setOpen] = useState(false);
   if (!on || open) return children;
-  return <div className="blur-wrap" onClick={() => setOpen(true)}><div className="blurred">{children}</div><div className="blur-hint">Private · tap to show</div></div>;
+  return <div className="blur-wrap" onClick={(e) => { e.stopPropagation(); setOpen(true); }}><div className="blurred">{children}</div><div className="blur-hint">Private · tap to show</div></div>;
 }
 
 // ───────────── Groups ─────────────
@@ -481,5 +487,24 @@ function TypesScreen() {
           <button className="link" onClick={() => update(t.id, { hidden: !t.hidden })}>{t.hidden ? 'Show' : 'Hide'}</button>
         </li>))}</ul>
     </div>
+  );
+}
+
+// A searchable list with checkboxes, for studying specific people.
+function ChoosePeople({ chosen, onClose, onDone, cardCount }) {
+  const D = useData();
+  const [q, setQ] = useState('');
+  const [ids, setIds] = useState(() => chosen.map((k) => k.slice(7)));
+  const list = (q.trim() ? searchPeople(D.people, D.groups, q) : Object.values(D.people).filter((p) => !p.mergedInto).sort((a, b) => displayName(a).localeCompare(displayName(b))));
+  const toggle = (id) => setIds((a) => (a.includes(id) ? a.filter((x) => x !== id) : [...a, id]));
+  return (
+    <Sheet title="Choose people" onClose={onClose} footer={<div className="row"><button className="btn ghost" onClick={() => setIds([])}>Clear</button><button className="btn" onClick={() => onDone(ids)}>Done{ids.length ? ` (${ids.length})` : ''}</button></div>}>
+      <input type="search" placeholder="Search people" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search people" />
+      <ul className="rows pick-list">{list.map((p) => { const n = cardCount(p.id), on = ids.includes(p.id); return (
+        <li key={p.id} className={n === 0 && !on ? 'dim' : ''} onClick={() => (n > 0 || on) && toggle(p.id)}>
+          <input type="checkbox" checked={on} readOnly disabled={n === 0 && !on} aria-label={displayName(p)} /><Avatar person={p} size="sm" />
+          <div className="rowtext"><div className="rn">{displayName(p)}</div><div className="rs">{n > 0 ? n + (n === 1 ? ' card' : ' cards') : 'No cards (needs a photo and name, or nothing due)'}</div></div>
+        </li>); })}</ul>
+    </Sheet>
   );
 }

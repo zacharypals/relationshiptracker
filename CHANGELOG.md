@@ -6,6 +6,12 @@ Versions use MAJOR.MINOR.PATCH. The app version lives in `package.json` (shown i
 - MAJOR: a change that needs data migration or breaks older devices.
 Bump the version in every commit that changes behavior, then add a line here.
 
+## App 0.6.0 (server 0.3.0)
+- New **Before you see them** section on each profile. The app builds it from what is saved: last contact and its note, what they are working on, conversations worth remembering, open reconnect ideas, how you met, memory cues. Private items stay blurred until tapped.
+- New study card type **Before you see them**: the photo on the front, the same summary on the back. It appears only for people who have something to recall (a logged interaction, something they are working on, a conversation, or an open reconnect idea).
+- **Study** button on every profile: a session with just that person's cards (all of them, not only the due ones).
+- **Choose people…** on the study setup screen: search and tick specific people. It combines with the other sets.
+
 ## App 0.5.1 (server 0.3.0)
 - Study: a set with no cards now says why (nothing due, or no photos).
 - Study: new "Card style" switch. The default is "All question types" (who is this, what do they do, how did you meet, name to photo), as before. "One per person" is optional and shows one photo card whose back has everything.

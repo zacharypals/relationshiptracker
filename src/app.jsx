@@ -184,7 +184,7 @@ function App() {
     if (top.name === 'person') body = <PersonScreen key={top.id} id={top.id} />;
     else if (top.name === 'edit') body = <EditScreen key={top.id || 'new'} id={top.id} />;
     else if (top.name === 'group') body = <GroupScreen key={top.id} id={top.id} />;
-    else if (top.name === 'review') body = <ReviewScreen only={top.only} title={top.title} />;
+    else if (top.name === 'review') body = <ReviewScreen only={top.only} mode={top.mode} title={top.title} />;
     else if (top.name === 'import') body = <ImportScreen />;
     else if (top.name === 'types') body = <TypesScreen />;
   } else body = tab === 'people' ? <PeopleScreen /> : tab === 'review' ? <ReviewScreen /> : tab === 'map' ? <MapScreen focus={mapFocus} /> : tab === 'groups' ? <GroupsScreen /> : <MoreScreen />;

@@ -92,7 +92,7 @@ function PersonScreen({ id }) {
         <h2>{displayName(p)}</h2>
         {p.name && p.name.nickname && p.name.nickname !== displayName(p) && <div className="muted">“{p.name.nickname}”{p.name.pronunciation ? ` · say: ${p.name.pronunciation}` : ''}</div>}
         {p.headline && <div className="headline">{p.headline}</div>}
-        <div className="row center"><button className="btn" onClick={() => setLogging({})}>Log interaction</button>{p.stayConnected && <span className="badge ok">Stay connected</span>}</div>
+        <div className="row center"><button className="btn" onClick={() => setLogging({})}>Log interaction</button><button className="btn ghost" onClick={() => D.go({ name: 'review', only: [id], mode: 'all', title: 'Study ' + displayName(p) })}>Study</button>{p.stayConnected && <span className="badge ok">Stay connected</span>}</div>
       </div>
       {zoom && photo && <div className="zoom" onClick={() => setZoom(false)}><Photo id={photo.id} variant="full" className="zoom-photo" /></div>}
 
@@ -106,6 +106,7 @@ function PersonScreen({ id }) {
         {(lc.outreach || lc.twoWay || lc.passive) ? <>{lcLine('You last reached out', lc.outreach)}{lcLine('Last real back-and-forth', lc.twoWay)}{lcLine('Last passive (likes, follows)', lc.passive)}</> : <div className="muted">No contact logged yet.</div>}
       </Section>
 
+      {(() => { const b = personBrief(p, its, D.settings); return (briefHasContent(b) || b.howMet || b.cues.length) ? <Section title="Before you see them"><BriefBody brief={b} /></Section> : null; })()}
       {cleanAddress(p.address) && (
         <Section title="Home">
           <div className="prewrap">{cleanAddress(p.address)}</div>
@@ -313,6 +314,24 @@ function EditScreen({ id }) {
         <label className="inline"><input type="checkbox" checked={!!p.stayConnected} onChange={(e) => set({ stayConnected: e.target.checked })} /> I want to stay in touch with them</label>
       </Section>
       <div className="row center"><button className="btn" onClick={save}>Save</button><button className="btn ghost" onClick={cancel}>Cancel</button></div>
+    </div>
+  );
+}
+
+// The "before you see them" summary, used on the profile and on the study card.
+function BriefBody({ brief }) {
+  const b = brief;
+  return (
+    <div className="brief">
+      {b.last ? <div className="brief-row"><b>Last time:</b> {b.last.typeLabel}{b.last.when ? ' · ' + b.last.when : ''}{b.last.ms != null ? <span className="muted"> ({agoText(b.last.ms)})</span> : null}
+        {b.last.note && <PrivateBlur on={b.last.private}><div>{b.last.note}</div></PrivateBlur>}</div>
+        : <div className="brief-row muted">No contact logged yet.</div>}
+      {b.workingOn.length > 0 && <div className="brief-row"><b>Working on:</b><ul className="plain">{b.workingOn.map((x, i) => <li key={i}><PrivateBlur on={x.private}><span>{x.text}{x.when ? <span className="muted"> · {x.when}</span> : null}</span></PrivateBlur></li>)}</ul></div>}
+      {b.conversations.length > 0 && <div className="brief-row"><b>Worth remembering from your talks:</b><ul className="plain">{b.conversations.map((x, i) => <li key={i}><PrivateBlur on={x.private}><span>{x.text}{x.when ? <span className="muted"> · {x.when}</span> : null}</span></PrivateBlur></li>)}</ul></div>}
+      {b.ideas.length > 0 && <div className="brief-row"><b>Reconnect ideas:</b><ul className="plain">{b.ideas.map((x, i) => <li key={i}>{x.text}{x.around ? <span className="muted"> · around {x.around}</span> : null}</li>)}</ul></div>}
+      {b.howMet && <div className="brief-row"><b>How you met:</b> {b.howMet}</div>}
+      {b.cues.length > 0 && <div className="brief-row"><b>Remember them by:</b> {b.cues.join('; ')}</div>}
+      {b.stay && <div className="brief-row muted">You want to stay connected.</div>}
     </div>
   );
 }

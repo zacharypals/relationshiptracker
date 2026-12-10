@@ -392,3 +392,31 @@ test('study: one card per person by default; extra questions are optional', () =
   assert.equal(L.buildDeck({ [p.id]: p }, {}, { mode: 'all' }).total, 5);   // default keeps every question type
   assert.equal(L.buildDeck({ [p.id]: p }, {}, { mode: 'all', extra: false }).total, 2);
 });
+
+test('briefing: built from saved data; the card exists only when there is something to recall', () => {
+  const p = L.newPerson({ name: { first: 'B', last: 'T' }, photos: [{ id: 'ph_b', isPrimary: true }], howMet: { how: 'Class', where: 'UCLA' }, memoryCues: [{ id: 'c', text: 'Red hat', kind: 'visual' }],
+    workingOn: [{ id: 'w1', text: 'A new show' }, { id: 'w2', text: 'Something private', private: true }], reconnectIdeas: [{ id: 'r1', text: 'Ask about the show', status: 'open' }, { id: 'r2', text: 'Old idea', status: 'done' }] });
+  const its = [
+    { id: 'i1', personId: p.id, typeId: 'in_person', initiator: 'mutual', twoWay: true, when: { value: '2026-11-01', precision: 'day' }, note: 'Coffee' },
+    { id: 'i2', personId: p.id, typeId: 'text', initiator: 'me', when: { value: '2026-12-01', precision: 'day' }, note: 'Secret chat', private: true },
+    { id: 'i3', personId: p.id, typeId: 'liked_post', initiator: 'me', when: { value: '2026-12-08', precision: 'day' } },
+  ];
+  const b = L.personBrief(p, its, {});
+  assert.equal(b.last.note, 'Secret chat'); assert.equal(b.last.private, true);   // newest real contact; the like (passive) is ignored
+  assert.deepEqual(b.workingOn.map((x) => x.private), [false, true]);
+  assert.deepEqual(b.ideas.map((x) => x.text), ['Ask about the show']);   // done ideas are left out
+  assert.equal(b.howMet, 'Class · UCLA'); assert.deepEqual(b.cues, ['Red hat']);
+  const people = { [p.id]: p };
+  assert.ok(!L.buildDeck(people, {}, { mode: 'all' }).cards.some((c) => c.type === 'briefing'));          // no interactions passed: no briefing card
+  const withData = L.buildDeck(people, {}, { mode: 'all', interactions: Object.fromEntries(its.map((i) => [i.id, i])), settings: {} });
+  assert.equal(withData.cards.filter((c) => c.type === 'briefing').length, 1);
+  const bare = L.newPerson({ name: { first: 'N', last: 'T' }, photos: [{ id: 'ph_n', isPrimary: true }] });
+  assert.ok(!L.buildDeck({ [bare.id]: bare }, {}, { mode: 'all', interactions: {}, settings: {} }).cards.some((c) => c.type === 'briefing'));   // nothing to recall
+});
+
+test('study: chosen people are part of the set; deleted or merged people are ignored', () => {
+  const a = L.newPerson({ name: { first: 'A', last: 'T' } }), b = L.newPerson({ name: { first: 'B', last: 'T' } }), m = { ...L.newPerson({ name: { first: 'M' } }), mergedInto: a.id };
+  const people = { [a.id]: a, [b.id]: b, [m.id]: m };
+  assert.deepEqual([...L.studyPeople(['person:' + b.id], people, {}, {})], [b.id]);
+  assert.deepEqual([...L.studyPeople(['person:' + a.id, 'person:' + b.id, 'person:' + m.id, 'person:p_gone'], people, {}, {})].sort(), [a.id, b.id].sort());
+});
