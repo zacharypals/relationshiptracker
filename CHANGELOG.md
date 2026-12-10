@@ -6,6 +6,12 @@ Versions use MAJOR.MINOR.PATCH. The app version lives in `package.json` (shown i
 - MAJOR: a change that needs data migration or breaks older devices.
 Bump the version in every commit that changes behavior, then add a line here.
 
+## App 0.7.0 (server 0.3.0)
+- New look, no functional changes. Three light styles — **Espresso light** (default), **Warm paper**, **Terracotta** — plus one dark look. Choose under More → Appearance: Auto / Light / Dark and the style. Saved per device and applied before the page paints.
+- Rounder cards, pill buttons, chips and selects, terracotta tints, serif titles (Playfair Display) with DM Sans text (needs a connection the first time; falls back to system fonts offline).
+- Higher contrast: darker muted text, stronger borders, dark header and tab bar in Espresso light.
+- Outline icons in the tab bar; the Review tab is now called **Study**. Dividers between list rows removed.
+
 ## App 0.6.0 (server 0.3.0)
 - New **Before you see them** section on each profile. The app builds it from what is saved: last contact and its note, what they are working on, conversations worth remembering, open reconnect ideas, how you met, memory cues. Private items stay blurred until tapped.
 - New study card type **Before you see them**: the photo on the front, the same summary on the back. It appears only for people who have something to recall (a logged interaction, something they are working on, a conversation, or an open reconnect idea).

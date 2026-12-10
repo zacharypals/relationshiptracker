@@ -47,7 +47,25 @@ await step('add a person', async()=>{
 });
 await page.screenshot({path:'/tmp/s2-person.png'});
 await step('persists after reload (synced)', async()=>{ await page.waitForTimeout(2500); await page.reload(); await page.getByText('Ada').first().waitFor({timeout:8000}); });
-for (const t of ['Review','Groups','More']) await step('tab '+t, async()=>{ await page.getByRole('button',{name:new RegExp(t)}).first().click(); await page.waitForTimeout(300); await page.screenshot({path:`/tmp/s-${t}.png`}); });
+for (const t of ['Study','Groups','More']) await step('tab '+t, async()=>{ await page.getByRole('button',{name:new RegExp(t)}).first().click(); await page.waitForTimeout(300); await page.screenshot({path:`/tmp/s-${t}.png`}); });
+await step('appearance: mode and style switch, saved per device', async()=>{
+  await page.getByRole('button',{name:/More/}).first().click(); await page.waitForTimeout(300);
+  await page.getByRole('button',{name:'Dark',exact:true}).click();
+  if (await page.evaluate(()=>document.documentElement.getAttribute('data-theme'))!=='dark') throw new Error('dark not applied');
+  await page.screenshot({path:'/tmp/s-theme-dark.png'});
+  await page.getByRole('button',{name:'Light',exact:true}).click();
+  for (const [lbl,key] of [['Warm paper','paper'],['Terracotta','terra'],['Espresso light','espresso']]) {
+    await page.getByRole('button',{name:lbl}).click();
+    if (await page.evaluate(()=>document.documentElement.getAttribute('data-preset'))!==key) throw new Error('preset '+key+' not applied');
+    await page.screenshot({path:'/tmp/s-theme-'+key+'.png'});
+  }
+  await page.getByRole('button',{name:'Dark',exact:true}).click();
+  await page.reload(); await page.waitForTimeout(500);
+  const t=await page.evaluate(()=>document.documentElement.getAttribute('data-theme'));
+  if (t!=='dark') throw new Error('theme not remembered after reload: '+t);
+  await page.getByRole('button',{name:/More/}).first().click(); await page.getByRole('button',{name:'Auto',exact:true}).click();
+  await page.getByRole('button',{name:/People/}).first().click();
+});
 await step('map: address becomes a pin; near-here lists distance', async()=>{
   await page.getByRole('button',{name:/People/}).first().click();
   await page.getByText('Ada').first().click();
@@ -73,8 +91,8 @@ await step('study: setup screen, then a flipping card', async()=>{
     m.p_study1 = { id: 'p_study1', createdAt: new Date().toISOString(), name: { first: 'Cardy', last: 'Fictional', full: 'Cardy Fictional' }, headline: 'Fictional baker', photos: [{ id: 'ph_fake1', isPrimary: true, addedAt: new Date().toISOString() }], howMet: { how: 'At a test', where: 'Nowhere' }, groupIds: [] };
     localStorage.setItem(k, JSON.stringify(m));
   });
-  await page.reload(); await page.getByRole('button',{name:/Review/}).first().waitFor({timeout:8000});
-  await page.getByRole('button',{name:/Review/}).first().click();
+  await page.reload(); await page.getByRole('button',{name:/Study/}).first().waitFor({timeout:8000});
+  await page.getByRole('button',{name:/Study/}).first().click();
   await page.getByText('1. Who').waitFor({timeout:5000});
   await page.screenshot({path:'/tmp/s-study-setup.png'});
   await page.getByRole('button',{name:/^Begin study session/}).click();
@@ -98,13 +116,13 @@ await step('profile: before-you-see-them section and Study button', async()=>{
   await page.getByText('Before you see them',{exact:true}).first().waitFor({timeout:5000});
   await page.getByText('A fictional showcase').first().waitFor({timeout:3000});
   await page.screenshot({path:'/tmp/s-brief.png'});
-  await page.getByRole('button',{name:'Study',exact:true}).click();
+  await page.getByRole('button',{name:'Study',exact:true}).first().click();
   await page.getByTestId('flashcard').waitFor({timeout:4000});
   await page.getByText('End',{exact:true}).first().click();
   await page.getByText('Before you see them',{exact:true}).first().waitFor({timeout:3000});   // End returns to the profile
 });
 await step('study setup: choose specific people', async()=>{
-  await page.getByRole('button',{name:/Review/}).first().click();
+  await page.getByRole('button',{name:/Study/}).last().click();
   await page.getByText('Choose people…').waitFor({timeout:4000});
   await page.getByText('Choose people…').click();
   await page.getByLabel('Cardy Fictional').check().catch(async()=>{ await page.getByText('Cardy Fictional').first().click(); });

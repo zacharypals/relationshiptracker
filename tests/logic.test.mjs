@@ -420,3 +420,11 @@ test('study: chosen people are part of the set; deleted or merged people are ign
   assert.deepEqual([...L.studyPeople(['person:' + b.id], people, {}, {})], [b.id]);
   assert.deepEqual([...L.studyPeople(['person:' + a.id, 'person:' + b.id, 'person:' + m.id, 'person:p_gone'], people, {}, {})].sort(), [a.id, b.id].sort());
 });
+
+test('themes: template applies theme before paint; CSS defines every preset and dark', () => {
+  const t = _rf(new URL('../src/index.template.html', import.meta.url), 'utf8');
+  const c = _rf(new URL('../src/styles.css', import.meta.url), 'utf8');
+  assert.ok(t.includes('applyTheme') && t.includes('id="theme-color"'));
+  for (const k of ['espresso', 'paper', 'terra']) assert.ok(c.includes(`data-preset=${k}]`), k);
+  assert.ok(c.includes(':root[data-theme=dark]') && c.includes('data-theme=auto'));
+});
