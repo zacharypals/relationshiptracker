@@ -168,6 +168,27 @@ await step('assistant proposal appears, can be reviewed and approved', async()=>
   await page.getByRole('button',{name:/People/}).first().click();
   await page.getByText('Proposed').first().waitFor({timeout:5000});
 });
+await step('assistant proposal with a photo: preview on the review card, saved as the main photo, bytes stored', async()=>{
+  const W=(m,u,b,h={})=>worker.fetch(new Request('https://api.test'+u,{method:m,headers:{Origin:ORIGIN,'Content-Type':'application/json',...h},body:b?JSON.stringify(b):undefined}),env).then(r=>r.json());
+  const k=await W('POST','/api/assistant-keys',{label:'Claude photo'},{Authorization:'Bearer '+ex.session_token});
+  const before=env.PHOTOS.m.size;
+  const r=await W('POST','/mcp/'+k.key,{jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'propose_changes',arguments:{import:{schema:'relationship-app-import',version:1,sourceLabel:'Photo from assistant (fictional)',people:[{ref:'tmp-1',action:'create',fields:{name:{first:'Photoed',last:'Pat'},headline:'Has a photo from an assistant',photo:{data:PNG.toString('base64'),caption:'Test photo'}},source:{note:'t'}}]}}}});
+  if(r.result.isError) throw new Error('propose failed: '+JSON.stringify(r.result));
+  await page.reload();
+  await page.getByRole('button',{name:/More/}).first().click();
+  await page.getByText(/Import people \(1 waiting\)/).click();
+  await page.getByRole('button',{name:'Review',exact:true}).first().click();
+  await page.locator('img.import-photo').waitFor({timeout:4000});
+  await page.getByText('Add this photo').waitFor({timeout:2000});
+  await page.screenshot({path:'/tmp/s-import-photo.png'});
+  await page.getByRole('button',{name:/^Save \d+/}).click();
+  for(let i=0;i<40 && env.PHOTOS.m.size < before+2;i++) await page.waitForTimeout(150);   // full + thumb uploaded through the normal photo queue
+  if(env.PHOTOS.m.size !== before+2) throw new Error('photo bytes were not stored (R2 objects: '+(env.PHOTOS.m.size-before)+')');
+  await page.getByRole('button',{name:/People/}).first().click();
+  await page.getByText('Photoed').first().click();
+  await page.locator('img').first().waitFor({timeout:4000});
+  await page.screenshot({path:'/tmp/s-photo-profile.png'});
+});
 await step('assistant key screen: make and list a key', async()=>{
   await page.getByRole('button',{name:/More/}).first().click();
   await page.getByRole('button',{name:/More/}).first().click();   // second tap returns to the tab's first screen

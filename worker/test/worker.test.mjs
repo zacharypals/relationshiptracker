@@ -296,3 +296,51 @@ test('geocode: needs a session, checks the address, and asks only the Census geo
     assert.equal(bad.data.error, 'geocoder_unavailable');
   } finally { globalThis.fetch = prev; }
 });
+
+// ── assistant photos: a small photo can ride inside a proposal; the server only checks it ──
+const jpegB64 = (n = 3000) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(n, 7)]).toString('base64');
+const withPhoto = (photo, extra = {}) => ({ ...goodImport, people: [{ ...goodImport.people[0], fields: { ...goodImport.people[0].fields, photo }, ...extra }] });
+
+test('propose_changes: a small photo is accepted, kept only inside the pending proposal, and counted', async () => {
+  const env = makeEnv();
+  const a = await signIn(env, 'christine@example.com');
+  const k = await makeKey(env, a.session_token);
+  const data = jpegB64();
+  const r = await tool(env, k.key, 'propose_changes', { import: withPhoto({ data, caption: 'Profile photo' }) });
+  assert.ok(!r.isError, JSON.stringify(r)); assert.match(r.content[0].text, /1 with a photo/);
+  const docs = (await call(env, 'GET', '/api/docs', { token: a.session_token })).data.docs;
+  const prop = docs.find((d) => d.c === 'proposals');
+  assert.equal(prop.d.counts.photos, 1); assert.equal(prop.d.data.people[0].fields.photo.data, data);
+  assert.equal(docs.filter((d) => d.c === 'people').length, 0);   // nothing was saved as a person, and no photo object was written
+});
+
+test('propose_changes: photos are refused when too big, not base64, not JPEG/PNG, malformed, or too many; their bytes do not use up the text limit', async () => {
+  const env = makeEnv();
+  const { session_token: t } = await signIn(env, 'christine@example.com');
+  const k = await makeKey(env, t);
+  const bad = [
+    withPhoto({ data: jpegB64(70_000) }),                                  // over 80,000 characters of base64
+    withPhoto({ data: 'data:image/jpeg;base64,' + jpegB64() }),            // prefix not allowed
+    withPhoto({ data: jpegB64().slice(0, 40) + '\n' + jpegB64().slice(40, 80) }),
+    withPhoto({ data: Buffer.from('GIF89a-not-allowed-here').toString('base64') }),
+    withPhoto({ data: '' }), withPhoto('nope'), withPhoto({ data: 5 }), withPhoto({ data: jpegB64(), caption: 7 }),
+    { ...goodImport, people: Array.from({ length: 5 }, (_, i) => ({ ref: 't' + i, fields: { name: { first: 'P' + i }, headline: 'x', photo: { data: jpegB64() } } })) },
+  ];
+  for (const b of bad) { const r = await tool(env, k.key, 'propose_changes', { import: b }); assert.equal(r.isError, true, JSON.stringify(b).slice(0, 120)); assert.match(r.content[0].text, /Nothing was sent/); }
+  // PNG is fine, and four photos of ~58 KB each (over 200,000 characters in total) still pass because photo bytes have their own limits
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(100, 1)]).toString('base64');
+  assert.ok(!(await tool(env, k.key, 'propose_changes', { import: withPhoto({ data: png }) })).isError);
+  const four = { ...goodImport, people: Array.from({ length: 4 }, (_, i) => ({ ref: 't' + i, fields: { name: { first: 'P' + i }, headline: 'x', photo: { data: jpegB64(58_000) } } })) };
+  assert.ok(!(await tool(env, k.key, 'propose_changes', { import: four })).isError);
+  // the normal text limit still applies to everything else
+  assert.equal((await tool(env, k.key, 'propose_changes', { import: withPhoto({ data: jpegB64() }, { notes: 'x'.repeat(250_000) }) })).isError, true);
+});
+
+test('connector text: tells assistants how to send a photo, with its limits', async () => {
+  const env = makeEnv();
+  const { session_token: t } = await signIn(env, 'christine@example.com');
+  const k = await makeKey(env, t);
+  const txt = (await tool(env, k.key, 'get_import_format')).content[0].text;
+  assert.match(txt, /fields\.photo/); assert.match(txt, /BASE64/); assert.match(txt, /At most 4 photos/);
+  assert.equal(/No photos/.test(txt), false);
+});

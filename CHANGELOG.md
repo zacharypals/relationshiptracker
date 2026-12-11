@@ -6,6 +6,14 @@ Versions use MAJOR.MINOR.PATCH. The app version lives in `package.json` (shown i
 - MAJOR: a change that needs data migration or breaks older devices.
 Bump the version in every commit that changes behavior, then add a line here.
 
+## App 0.8.0 (server 0.4.0)
+- **Assistants can attach a photo to a person.** A Claude connector proposal can now carry one small photo per person (`fields.photo` = `{data, caption}`, base64 JPEG or PNG). It is only a proposal: nothing is saved until you approve it on the Import screen, where the photo shows on the person's card with an "Add this photo" tick-box.
+- For a new person the photo becomes their main photo (so face cards for them start working). For someone who already has a photo, the new one is added only if you tick "Make this the main photo"; the old photo stays in their photos.
+- When you approve, the app shrinks the photo and stores it like any photo you add yourself (private, uploaded in the background). **Undo import** also removes photos that came in with it.
+- Limits (server): at most 4 photos per proposal, each up to about 60 KB (80,000 base64 characters); anything else is refused and the assistant is told why. Photo bytes do not count toward the 200,000-character text limit. Proposals without photos are exactly as before.
+- The connector's format text no longer says "No photos". The ChatGPT paste instructions are unchanged (still no photos).
+- Server: validates photos in `propose_changes` (size, base64, JPEG/PNG, count) and stores them only inside the pending proposal. No new migrations.
+
 ## App 0.7.2 (server 0.3.0)
 - People and group grids: photos now line up across each row (tiles are top-aligned; long names and headlines are cut at two lines instead of stretching the tile). 3 columns on phones, 4 on wider screens. No functional changes.
 

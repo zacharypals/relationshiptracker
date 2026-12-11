@@ -12,7 +12,7 @@ import { photosApi } from './photos.js';
 import { keysApi, mcpHandler } from './assistant.js';
 import { geocode } from './geocode.js';
 
-export const WORKER_VERSION = '0.3.0';
+export const WORKER_VERSION = '0.4.0';
 
 export default {
   async fetch(req, env) {

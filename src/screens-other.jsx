@@ -270,13 +270,25 @@ function ImportScreen() {
     plan.entries.forEach((e) => { out[e.ref] = { ...dec[e.ref], dropItems: dropped[e.ref] || {}, replace: replace[e.ref] || {} }; });
     return out;
   };
-  const save = () => {
-    const names = Object.keys(addAnyway).filter((k) => addAnyway[k]);
-    const res = applyImport(plan, decisionsFor(), { people: D.people, groups: D.groups, interactions: D.interactions, settings: D.settings }, { addAnyway: names, newTypes: unknownTypes.filter((l) => newTypes[l]) });
-    D.applyImportResult(res);
-    toast(`Imported: ${res.counts.created} new, ${res.counts.updated} updated.`, () => D.undoImport(res.changeset.id));
-    if (propId) D.deleteProposal(propId);
-    setPlan(null); setText(''); setPropId(null);
+  const [saving, setSaving] = useState(false);
+  const save = async () => {
+    if (saving) return;
+    setSaving(true);
+    try {
+      const names = Object.keys(addAnyway).filter((k) => addAnyway[k]);
+      const decisions = decisionsFor();
+      // Photos first: store the bytes on this device (it shrinks them and queues the upload), then the people just point at them.
+      const photoIds = {}; let photoFailed = 0;
+      for (const e of plan.entries) {
+        if (!photoWillApply(e, decisions[e.ref], D.people)) continue;
+        try { photoIds[e.ref] = await Photos.add(importPhotoBlob(e.photo)); } catch { photoFailed++; }
+      }
+      const res = applyImport(plan, decisions, { people: D.people, groups: D.groups, interactions: D.interactions, settings: D.settings }, { addAnyway: names, newTypes: unknownTypes.filter((l) => newTypes[l]), photoIds });
+      D.applyImportResult(res);
+      toast(`Imported: ${res.counts.created} new, ${res.counts.updated} updated.` + (photoFailed ? ` ${photoFailed} photo(s) couldn’t be added.` : ''), () => D.undoImport(res.changeset.id));
+      if (propId) D.deleteProposal(propId);
+      setPlan(null); setText(''); setPropId(null);
+    } finally { setSaving(false); }
   };
   const doneCount = plan ? plan.entries.filter((e) => dec[e.ref] && dec[e.ref].mode !== 'skip').length + Object.values(addAnyway).filter(Boolean).length : 0;
   return (
@@ -311,7 +323,7 @@ function ImportScreen() {
               <label className="inline"><input type="checkbox" checked={!!addAnyway[s.name]} onChange={(e) => setAddAnyway((a) => ({ ...a, [s.name]: e.target.checked }))} /> Add anyway</label></li>)}</ul></Section>
           )}
           {unknownTypes.length > 0 && <Section title="New kinds of interaction"><div className="muted">These didn’t match any type you have. Tick to create a type; otherwise they’re saved as “Other” with the name kept.</div>{unknownTypes.map((l) => <label key={l} className="inline"><input type="checkbox" checked={!!newTypes[l]} onChange={(e) => setNewTypes((n) => ({ ...n, [l]: e.target.checked }))} /> Create “{l}”</label>)}</Section>}
-          <div className="row center sticky"><button className="btn" onClick={save} disabled={!doneCount}>Save {doneCount} to my people</button><button className="btn ghost" onClick={() => setPlan(null)}>Back</button></div>
+          <div className="row center sticky"><button className="btn" onClick={save} disabled={!doneCount || saving}>{saving ? 'Saving…' : `Save ${doneCount} to my people`}</button><button className="btn ghost" onClick={() => setPlan(null)}>Back</button></div>
         </div>
       )}
     </div>
@@ -362,6 +374,18 @@ function ImportEntry({ e, edit, cands, dec, setMode, dropped, setDropped, replac
       {editing && editor}
       {!editing && f.headline && <div><b>{f.headline}</b></div>}
       {clash('headline', 'Headline', f.headline)}
+      {e.photo && (
+        <div className={'import-photo-row' + (dropped['photo:0'] ? ' off' : '')}>
+          <img className="import-photo" alt="" src={`data:${e.photo.mime};base64,${e.photo.data}`} />
+          <div>
+            <label className="inline"><input type="checkbox" checked={!dropped['photo:0']} onChange={(ev) => setDropped((d) => ({ ...d, 'photo:0': !ev.target.checked }))} /> Add this photo</label>
+            {e.photo.caption && <div className="muted">{e.photo.caption}</div>}
+            {target && (target.photos || []).length > 0 && !dropped['photo:0'] && (
+              <div className="clash">They already have a photo. <label className="inline"><input type="checkbox" checked={!!replace.photo} onChange={(ev) => setReplace((r) => ({ ...r, photo: ev.target.checked }))} /> Make this the main photo</label> (the old one stays in their photos). Otherwise it isn’t added.</div>
+            )}
+          </div>
+        </div>
+      )}
       {f.work && <div>{[f.work.title || f.work.profession, f.work.company].filter(Boolean).join(' at ')}</div>}
       {f.work && clash('work.profession', 'Profession', f.work.profession)}
       {f.work && clash('work.company', 'Company', f.work.company)}

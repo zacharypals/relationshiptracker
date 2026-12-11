@@ -133,3 +133,5 @@ textarea{min-height:80px;resize:vertical}
 .preset{display:flex;flex-direction:column;align-items:center;gap:6px;padding:10px 6px;border:2px solid var(--line);border-radius:16px;background:var(--panel);cursor:pointer;font-size:13px}
 .preset.on{border-color:var(--accent);font-weight:700}
 .preset-sw{display:flex;width:100%;height:34px;border-radius:10px;overflow:hidden;border:1px solid var(--line)}.preset-sw i{flex:1}
+
+.import-photo-row{display:flex;gap:10px;align-items:flex-start;margin:8px 0}.import-photo-row.off{opacity:.55}.import-photo{width:96px;height:96px;object-fit:cover;border-radius:10px;flex:none}

@@ -84,6 +84,7 @@ function App() {
   const undoImport = useCallback((csId) => {
     const cur = dataRef.current, cs = cur.changesets[csId]; if (!cs) return;
     const u = undoChangeset(cs, cur);
+    (u.photos || []).forEach((id) => Photos.remove(id));   // photos that came in with this import
     setPeople((prev) => { const n = { ...prev }; u.remove.people.forEach((id) => delete n[id]); Object.assign(n, u.people); return n; });
     setInteractions((prev) => { const n = { ...prev }; u.remove.interactions.forEach((id) => delete n[id]); return n; });
     setGroups((prev) => { const n = { ...prev }; u.remove.groups.forEach((id) => delete n[id]); return n; });

@@ -319,6 +319,35 @@ function cleanFuzzy(d, warn, path) {
 const IMPORT_PERSON_FIELDS = ['name', 'address', 'headline', 'work', 'projects', 'howMet', 'connections', 'links', 'contact', 'interests', 'workingOn',
   'memorableConversations', 'memorableThings', 'memoryCues', 'tags', 'groups', 'stayConnected', 'reconnectIdeas', 'notes'];
 
+// A photo that came with an import (from an assistant): { data: base64 JPEG/PNG, caption? }. Checked here, shrunk and stored only when approved.
+const IMPORT_PHOTO_MAX_CHARS = 80000;
+function cleanImportPhoto(v, warn = () => {}, path = 'photo') {
+  if (!v || typeof v !== 'object' || typeof v.data !== 'string') return undefined;
+  const data = v.data.replace(/^data:image\/[a-z+.-]+;base64,/i, '').replace(/\s+/g, '');
+  if (!data) return undefined;
+  if (data.length > IMPORT_PHOTO_MAX_CHARS) { warn(`${path}: photo is too large and was left out`); return undefined; }
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(data) || data.length % 4 === 1) { warn(`${path}: photo isn't valid base64 and was left out`); return undefined; }
+  const mime = data.startsWith('/9j/') ? 'image/jpeg' : data.startsWith('iVBORw0KGgo') ? 'image/png' : '';
+  if (!mime) { warn(`${path}: photo isn't a JPEG or PNG and was left out`); return undefined; }
+  const caption = typeof v.caption === 'string' && !isPlaceholder(v.caption) ? v.caption.trim().slice(0, 200) : '';
+  return { data, mime, ...(caption ? { caption } : {}) };
+}
+// Will this entry's photo be saved? Not if she skipped the entry or unticked the photo; for an existing person only when they
+// have no photo yet or she chose to replace the main one.
+function photoWillApply(entry, dec, people) {
+  if (!entry || !entry.photo || !dec || dec.mode === 'skip') return false;
+  if (dec.dropItems && dec.dropItems['photo:0']) return false;
+  if (dec.mode !== 'update') return true;
+  const base = people && people[dec.personId];
+  if (!base) return false;
+  return !(base.photos || []).length || !!(dec.replace && dec.replace.photo);
+}
+function importPhotoBlob(photo) {
+  const bin = atob(photo.data); const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new Blob([bytes], { type: photo.mime || 'image/jpeg' });
+}
+
 function parseImport(text) {
   const cleaned = cleanImportText(text);
   if (!cleaned) return { ok: false, error: 'Nothing to import — paste the JSON from ChatGPT.' };
@@ -393,6 +422,7 @@ function normalizeImport(data, warn = () => {}) {
         handles: [].concat(m.handles || []).map(String).filter((x) => !isPlaceholder(x)), company: isPlaceholder(m.company) ? '' : (m.company || ''), hint: isPlaceholder(m.hint) ? '' : (m.hint || ''),
       },
       fields, interactions,
+      ...(() => { const ph = cleanImportPhoto(f.photo, warn, `${raw.ref || '#' + (idx + 1)}.photo`); return ph ? { photo: ph } : {}; })(),
       uncertain: (raw.uncertain || []).filter((u) => u && u.note).map((u) => ({ field: String(u.field || ''), note: String(u.note) })),
       source: raw.source && typeof raw.source === 'object' ? scrub(raw.source, 'source') : undefined,
     };
@@ -491,6 +521,10 @@ function applyImport(plan, decisions, ctx, opts = {}) {
     if (dec.mode === 'update' && !base) { out.counts.skipped++; continue; }
     const flags = entry.uncertain.map((u) => ({ id: shortId(), field: u.field, note: u.note, raisedAt: now, resolved: false }));
     const prov = src({ note: entry.source && entry.source.note });
+    // The screen has already stored the photo's bytes (opts.photoIds[ref] = { id, width, height }); here we only reference it.
+    const phInfo = opts.photoIds && opts.photoIds[entry.ref];
+    const phApplies = !!phInfo && photoWillApply(entry, dec, people);
+    const phEntry = phApplies ? { id: phInfo.id, addedAt: now, ...(phInfo.width ? { width: phInfo.width, height: phInfo.height } : {}), ...(entry.photo.caption ? { caption: entry.photo.caption } : {}) } : null;
 
     if (!base) {
       const p = { id: newId('p_'), createdAt: now, source: prov };
@@ -510,10 +544,11 @@ function applyImport(plan, decisions, ctx, opts = {}) {
       if (f.reconnectIdeas) p.reconnectIdeas = pick('reconnectIdeas').map((x) => ({ id: shortId(), ...x, status: 'open', createdAt: now, source: prov }));
       if (groupIds.length) p.groupIds = [...new Set(groupIds)];
       if (flags.length) p.flags = flags;
+      if (phEntry) p.photos = [{ ...phEntry, isPrimary: true }];
       for (const k of Object.keys(p)) if (Array.isArray(p[k]) && !p[k].length) delete p[k];
       const doc = finishPerson(p);
       people[doc.id] = doc; out.people[doc.id] = doc; out.counts.created++;
-      changes.push({ collection: 'people', id: doc.id, action: 'create' });
+      changes.push({ collection: 'people', id: doc.id, action: 'create', ...(phEntry ? { photos: [phEntry.id] } : {}) });
       for (const it of entry.interactions) makeInteraction(doc.id, it);
     } else {
       // Update: a non-empty scalar is never silently overwritten (dec.replace[path] opts in); lists are appended without duplicates.
@@ -568,8 +603,9 @@ function applyImport(plan, decisions, ctx, opts = {}) {
       }
       if (groupIds.length) { const merged = [...new Set([...(base.groupIds || []), ...groupIds])]; if (merged.length !== (base.groupIds || []).length) setPath('groupIds', merged); }
       if (flags.length) setPath('flags', [...(base.flags || []), ...flags]);
+      if (phEntry) setPath('photos', setPrimaryPhoto([...(base.photos || []), phEntry], phEntry.id));   // the new photo becomes the main one; older ones stay
       const doc = fieldChanges.length ? finishPerson(next) : base;
-      if (fieldChanges.length) { people[doc.id] = doc; out.people[doc.id] = doc; changes.push({ collection: 'people', id: doc.id, action: 'update', fields: fieldChanges }); }
+      if (fieldChanges.length) { people[doc.id] = doc; out.people[doc.id] = doc; changes.push({ collection: 'people', id: doc.id, action: 'update', fields: fieldChanges, ...(phEntry ? { photos: [phEntry.id] } : {}) }); }
       if (fieldChanges.length || entry.interactions.length) out.counts.updated++;
       for (const it of entry.interactions) makeInteraction(base.id, it);
     }
@@ -601,12 +637,12 @@ function applyImport(plan, decisions, ctx, opts = {}) {
 // Undo an import. Created records are removed; updated fields are restored only if still equal to `after`.
 // Returns { remove: {collection: [ids]}, people: {id: doc}, restored: n, kept: [{id, path}] }
 function undoChangeset(cs, ctx) {
-  const res = { remove: { people: [], interactions: [], groups: [] }, people: {}, restored: 0, kept: [] };
+  const res = { remove: { people: [], interactions: [], groups: [] }, people: {}, restored: 0, kept: [], photos: [] };   // photos: ids whose bytes can be deleted
   if (!cs || !cs.changes) return res;
   for (const ch of cs.changes) {
     if (ch.action === 'create') {
       const has = ctx[ch.collection] && ctx[ch.collection][ch.id];
-      if (has && res.remove[ch.collection]) res.remove[ch.collection].push(ch.id);
+      if (has && res.remove[ch.collection]) { res.remove[ch.collection].push(ch.id); if (ch.photos) res.photos.push(...ch.photos); }
     }
   }
   const removing = new Set(res.remove.people);
@@ -618,6 +654,7 @@ function undoChangeset(cs, ctx) {
       const parts = f.path.split('.');
       const cur = parts.reduce((o, k) => (o ? o[k] : undefined), doc);
       if (JSON.stringify(cur === undefined ? null : cur) !== JSON.stringify(f.after)) { res.kept.push({ id: ch.id, path: f.path }); continue; }
+      if (f.path === 'photos' && ch.photos) res.photos.push(...ch.photos);
       const nd = { ...doc };
       const restore = f.before === null ? undefined : f.before;
       if (parts.length === 1) { if (restore === undefined) delete nd[parts[0]]; else nd[parts[0]] = restore; }

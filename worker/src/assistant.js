@@ -4,7 +4,8 @@
 //   /mcp/<key>            (assistant)              MCP tools: get_import_format, list_people, propose_changes
 //
 // A proposal is saved as a document in the user's own "proposals" collection. The app shows it on the Import screen,
-// where the user reviews, edits and approves it. The assistant never writes people, interactions or photos.
+// where the user reviews, edits and approves it. The assistant never writes people, interactions or photos directly:
+// a photo can only ride inside a proposal (small, base64), and becomes a real photo only when the user approves it.
 // Reading is limited to a short roster (names, headlines, handles, group names): no notes, no private items.
 
 import { json, sha256Hex, randomToken, allowedEmails } from './util.js';
@@ -13,8 +14,11 @@ import { IMPORT_FORMAT } from './format.js';
 
 const MAX_ACTIVE_KEYS = 5;
 const MAX_PENDING = 20;
-const MAX_PROPOSAL_CHARS = 200_000;
+const MAX_PROPOSAL_CHARS = 200_000;      // everything except photo bytes
 const MAX_PEOPLE_PER_PROPOSAL = 50;
+const MAX_PHOTOS_PER_PROPOSAL = 4;
+const MAX_PHOTO_CHARS = 80_000;           // base64 text, about 60 KB of image; the app shrinks it again when approved
+const BASE64_RE = /^[A-Za-z0-9+/]+={0,2}$/;
 const ROSTER_LIMIT = 400;
 const PROTOCOL = '2025-03-26';
 
@@ -60,7 +64,7 @@ const TOOLS = [
   },
   {
     name: 'propose_changes',
-    description: 'Sends people to add or update to the app as a PROPOSAL. Nothing is saved until the user reviews and approves it in the app (More → Import). Follow the format from get_import_format. For people already in the app use action "update" with match.existingId from list_people.',
+    description: 'Sends people to add or update to the app as a PROPOSAL. Nothing is saved until the user reviews and approves it in the app (More → Import). Follow the format from get_import_format. For people already in the app use action "update" with match.existingId from list_people. A small photo can be attached per person (fields.photo, see the format).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -116,7 +120,7 @@ async function rpc(env, auth, msg) {
       return rpcOk(id, {
         protocolVersion: (msg.params && msg.params.protocolVersion) || PROTOCOL,
         capabilities: { tools: {} },
-        serverInfo: { name: 'rolodex', version: '0.2.0' },
+        serverInfo: { name: 'rolodex', version: '0.3.0' },
         instructions: 'Add or update people in the user\'s Rolodex app. Call get_import_format first. Changes are only proposals: the user approves them in the app.',
       });
     case 'ping': return rpcOk(id, {});
@@ -169,7 +173,10 @@ async function propose(env, auth, args) {
   if (!imp || typeof imp !== 'object' || Array.isArray(imp)) return ['`import` must be a JSON object. Nothing was sent.', true];
   if (!Array.isArray(imp.people) || imp.people.length === 0) return ['`import.people` must be a non-empty list. Nothing was sent.', true];
   if (imp.people.length > MAX_PEOPLE_PER_PROPOSAL) return [`Too many people (${imp.people.length}). Send at most ${MAX_PEOPLE_PER_PROPOSAL} per call.`, true];
-  const serialized = JSON.stringify(imp);
+  const photoCheck = checkPhotos(imp);
+  if (photoCheck.error) return [photoCheck.error + ' Nothing was sent.', true];
+  // The size cap covers everything except the photo bytes, which have their own limits above.
+  const serialized = JSON.stringify(imp, (k, v) => (k === 'photo' && v && typeof v === 'object' && typeof v.data === 'string' ? { ...v, data: '' } : v));
   if (serialized.length > MAX_PROPOSAL_CHARS) return ['That proposal is too large. Split it into smaller calls.', true];
   const pending = (await docsOf(env, auth.user_id, 'proposals')).filter((p) => p.status === 'pending');
   if (pending.length >= MAX_PENDING) return [`There are already ${pending.length} proposals waiting. Ask the user to review them in the app first.`, true];
@@ -177,10 +184,30 @@ async function propose(env, auth, args) {
   const doc = {
     id, status: 'pending', createdAt: new Date().toISOString(), from: auth.label,
     note: typeof args.note === 'string' ? args.note.slice(0, 500) : '',
-    counts: { people: imp.people.length, skipped: Array.isArray(imp.skipped) ? imp.skipped.length : 0 },
+    counts: { people: imp.people.length, skipped: Array.isArray(imp.skipped) ? imp.skipped.length : 0, ...(photoCheck.count ? { photos: photoCheck.count } : {}) },
     data: imp,
   };
   const res = await putDocs(env, { id: auth.user_id }, { docs: [{ c: 'proposals', i: id, b: 0, j: JSON.stringify(doc) }] });
   if (res.status !== 200) return ['The proposal could not be saved. Nothing was sent.', true];
-  return [`Sent ${doc.counts.people} ${doc.counts.people === 1 ? 'person' : 'people'} for review. Nothing is saved yet. The user must open the app, go to More, then Import, and approve it. They can edit it first.`];
+  const withPhotos = photoCheck.count ? ` (${photoCheck.count} with a photo)` : '';
+  return [`Sent ${doc.counts.people} ${doc.counts.people === 1 ? 'person' : 'people'}${withPhotos} for review. Nothing is saved yet. The user must open the app, go to More, then Import, and approve it. They can edit it first.`];
+}
+
+// Photos ride inside the proposal as base64 text (fields.photo = { data, caption }). They are only checked here, never decoded or stored:
+// the app turns an approved one into a normal private photo. Returns { count } or { error }.
+function checkPhotos(imp) {
+  let count = 0;
+  for (const [i, p] of imp.people.entries()) {
+    const f = p && typeof p === 'object' ? p.fields : null;
+    if (!f || f.photo === undefined) continue;
+    const who = `people[${i}]`;
+    const ph = f.photo;
+    if (!ph || typeof ph !== 'object' || Array.isArray(ph) || typeof ph.data !== 'string') return { error: `${who}.fields.photo must be {data, caption} with data as a base64 string.` };
+    if (ph.caption !== undefined && typeof ph.caption !== 'string') return { error: `${who}.fields.photo.caption must be text.` };
+    if (!ph.data.length || ph.data.length > MAX_PHOTO_CHARS) return { error: `${who}.fields.photo.data is ${ph.data.length ? 'too large (' + ph.data.length + ' characters; the limit is ' + MAX_PHOTO_CHARS + ')' : 'empty'}. Shrink the image to a long edge of 400 px or less.` };
+    if (!BASE64_RE.test(ph.data) || ph.data.length % 4 === 1) return { error: `${who}.fields.photo.data is not plain base64 (no "data:" prefix, no line breaks).` };
+    if (!(ph.data.startsWith('/9j/') || ph.data.startsWith('iVBORw0KGgo'))) return { error: `${who}.fields.photo.data is not a JPEG or PNG.` };
+    if (++count > MAX_PHOTOS_PER_PROPOSAL) return { error: `Too many photos in one call (the limit is ${MAX_PHOTOS_PER_PROPOSAL}).` };
+  }
+  return { count };
 }

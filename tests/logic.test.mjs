@@ -428,3 +428,79 @@ test('themes: template applies theme before paint; CSS defines every preset and 
   for (const k of ['espresso', 'paper', 'terra']) assert.ok(c.includes(`data-preset=${k}]`), k);
   assert.ok(c.includes(':root[data-theme=dark]') && c.includes('data-theme=auto'));
 });
+
+// ── photos that arrive with an import (from an assistant) ──
+const b64 = (bytes) => Buffer.from(bytes).toString('base64');
+const JPG = b64([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4, 5, 6, 7, 8]), PNG = b64([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+const photoPlan = (photo, extra = {}) => planFrom({ people: [{ ref: 't', fields: { name: { first: 'Jorge' }, headline: 'Friend', photo }, ...extra }] });
+
+test('import photos: JPEG/PNG kept (prefix and whitespace tidied); too big, not base64, or not an image are dropped with a warning', () => {
+  let w = [];
+  let e = L.normalizeImport({ schema: 'relationship-app-import', people: [{ ref: 'a', fields: { name: { first: 'A' }, headline: 'x', photo: { data: 'data:image/jpeg;base64,' + JPG.slice(0, 8) + '\n' + JPG.slice(8), caption: '  Profile  ' } } }] }, (m) => w.push(m)).entries[0];
+  assert.equal(e.photo.data, JPG); assert.equal(e.photo.mime, 'image/jpeg'); assert.equal(e.photo.caption, 'Profile'); assert.equal(w.length, 0);
+  assert.equal(photoPlan({ data: PNG }).entries[0].photo.mime, 'image/png');
+  w = [];
+  for (const bad of [{ data: 'x'.repeat(80_001) }, { data: 'not base64!!' }, { data: b64([1, 2, 3, 4, 5, 6]) }, { data: 5 }, 'nope', { data: '' }]) {
+    const en = L.normalizeImport({ schema: 'relationship-app-import', people: [{ ref: 'a', fields: { name: { first: 'A' }, headline: 'x', photo: bad } }] }, (m) => w.push(m)).entries[0];
+    assert.equal(en.photo, undefined, JSON.stringify(bad).slice(0, 40));
+  }
+  assert.equal(w.length, 3);   // too big, not base64, not an image get a note on the review screen; junk that isn't even {data} is ignored quietly
+  assert.equal(photoPlan({ data: JPG }).entries[0].fields.photo, undefined);   // photo is never copied into the person's fields
+});
+
+test('import photos: a new person gets the photo as their main photo; the changeset records it and undo hands back the id to delete', () => {
+  const plan = photoPlan({ data: JPG, caption: 'Profile photo' });
+  assert.equal(L.photoWillApply(plan.entries[0], { mode: 'create' }, {}), true);
+  const r = L.applyImport(plan, { t: { mode: 'create' } }, ctx0(), { photoIds: { t: { id: 'ph_abc123def456', width: 300, height: 400 } } });
+  const p = Object.values(r.people)[0];
+  assert.deepEqual(p.photos.map((x) => [x.id, x.isPrimary, x.width, x.height, x.caption]), [['ph_abc123def456', true, 300, 400, 'Profile photo']]);
+  assert.deepEqual(L.primaryPhoto(p).id, 'ph_abc123def456');
+  assert.deepEqual(r.changeset.changes[0].photos, ['ph_abc123def456']);
+  const u = L.undoChangeset(r.changeset, { people: r.people, interactions: r.interactions, groups: r.groups });
+  assert.equal(u.remove.people.length, 1); assert.deepEqual(u.photos, ['ph_abc123def456']);
+  // without an uploaded photo (the device couldn't store it), the person is still created, just with no photo
+  const r2 = L.applyImport(plan, {}, ctx0());
+  assert.equal(Object.values(r2.people)[0].photos, undefined); assert.equal(r2.changeset.changes[0].photos, undefined);
+});
+
+test('import photos: for an existing person, the photo is added only if they have none or she chooses to replace; the old one stays; undo restores it', () => {
+  const none = L.newPerson({ name: { first: 'Jorge' } });
+  const has = L.newPerson({ name: { first: 'Jorge' }, photos: [{ id: 'ph_old000000001', isPrimary: true, addedAt: 'x' }] });
+  const plan = photoPlan({ data: JPG });
+  const e = plan.entries[0], ids = { t: { id: 'ph_new000000002', width: 200, height: 225 } };
+  // no photo yet → added as main
+  assert.equal(L.photoWillApply(e, { mode: 'update', personId: none.id }, { [none.id]: none }), true);
+  let r = L.applyImport(plan, { t: { mode: 'update', personId: none.id } }, { ...ctx0(), people: { [none.id]: none } }, { photoIds: ids });
+  assert.deepEqual(r.people[none.id].photos.map((x) => [x.id, x.isPrimary]), [['ph_new000000002', true]]);
+  // already has one → not applied unless replace.photo
+  const ctx = { ...ctx0(), people: { [has.id]: has } };
+  assert.equal(L.photoWillApply(e, { mode: 'update', personId: has.id }, ctx.people), false);
+  r = L.applyImport(plan, { t: { mode: 'update', personId: has.id } }, ctx, { photoIds: ids });
+  assert.deepEqual(r.people[has.id].photos.map((x) => x.id), ['ph_old000000001']);   // the photo list is untouched (only the empty headline was filled in)
+  assert.ok(!r.changeset.changes[0].photos);
+  assert.equal(L.photoWillApply(e, { mode: 'update', personId: has.id, replace: { photo: true } }, ctx.people), true);
+  r = L.applyImport(plan, { t: { mode: 'update', personId: has.id, replace: { photo: true } } }, ctx, { photoIds: ids });
+  assert.deepEqual(r.people[has.id].photos.map((x) => [x.id, x.isPrimary]), [['ph_old000000001', false], ['ph_new000000002', true]]);
+  const u = L.undoChangeset(r.changeset, { people: r.people, interactions: {}, groups: {} });
+  assert.deepEqual(u.people[has.id].photos.map((x) => [x.id, x.isPrimary]), [['ph_old000000001', true]]);
+  assert.deepEqual(u.photos, ['ph_new000000002']);
+  // if she changed the photos since, undo leaves them alone and does not delete the new bytes
+  const later = { ...r.people[has.id], photos: [...r.people[has.id].photos, { id: 'ph_later0000003', addedAt: 'y' }] };
+  const u2 = L.undoChangeset(r.changeset, { people: { [has.id]: later }, interactions: {}, groups: {} });
+  assert.deepEqual(u2.photos, []); assert.ok(u2.kept.some((k) => k.path === 'photos'));
+});
+
+test('import photos: skipped entries, an unticked photo, or a missing upload never save a photo', () => {
+  const plan = photoPlan({ data: JPG }), e = plan.entries[0];
+  assert.equal(L.photoWillApply(e, { mode: 'skip' }, {}), false);
+  assert.equal(L.photoWillApply(e, { mode: 'create', dropItems: { 'photo:0': true } }, {}), false);
+  assert.equal(L.photoWillApply({ ...e, photo: undefined }, { mode: 'create' }, {}), false);
+  const r = L.applyImport(plan, { t: { mode: 'create', dropItems: { 'photo:0': true } } }, ctx0(), { photoIds: { t: { id: 'ph_x00000000004' } } });
+  assert.equal(Object.values(r.people)[0].photos, undefined);
+  assert.equal(L.photoWillApply(e, { mode: 'update', personId: 'p_missing' }, {}), false);
+});
+
+test('import photos: the bytes round-trip to a Blob of the right type', async () => {
+  const bl = L.importPhotoBlob({ data: JPG, mime: 'image/jpeg' });
+  assert.equal(bl.type, 'image/jpeg'); assert.deepEqual([...new Uint8Array(await bl.arrayBuffer())], [0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4, 5, 6, 7, 8]);
+});
