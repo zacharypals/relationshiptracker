@@ -141,3 +141,5 @@ textarea{min-height:80px;resize:vertical}
 @keyframes tab-badge-pulse{0%,100%{transform:scale(1)}50%{transform:scale(1.2)}}
 @media (prefers-reduced-motion:reduce){.tabbar .tab-badge{animation:none}}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+
+.btn.danger:not(.ghost){background:var(--bad);color:#fff;border-color:var(--bad)}

@@ -189,6 +189,21 @@ await step('assistant proposal with a photo: preview on the review card, saved a
   await page.locator('img').first().waitFor({timeout:4000});
   await page.screenshot({path:'/tmp/s-photo-profile.png'});
 });
+await step('import review: Skip a person, Save turns into Discard, discarding removes the proposal', async()=>{
+  const W=(m,u,b,h={})=>worker.fetch(new Request('https://api.test'+u,{method:m,headers:{Origin:ORIGIN,'Content-Type':'application/json',...h},body:b?JSON.stringify(b):undefined}),env).then(r=>r.json());
+  const k=await W('POST','/api/assistant-keys',{label:'Claude discard'},{Authorization:'Bearer '+ex.session_token});
+  const r=await W('POST','/mcp/'+k.key,{jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'propose_changes',arguments:{import:{schema:'relationship-app-import',version:1,sourceLabel:'To be discarded (fictional)',people:[{ref:'tmp-1',action:'create',match:{names:['Discard Dana']},fields:{name:{first:'Discard',last:'Dana'}}}]}}}});
+  if(r.result.isError) throw new Error('propose failed: '+JSON.stringify(r.result));
+  await page.reload();
+  await page.getByRole('button',{name:/More/}).first().click();
+  await page.getByText(/Import people \(1 waiting\)/).click();
+  await page.getByRole('button',{name:'Review',exact:true}).first().click();
+  await page.getByRole('button',{name:'Skip',exact:true}).click();
+  await page.getByText('Include again').waitFor({timeout:2000});
+  page.once('dialog',d=>d.accept());
+  await page.getByRole('button',{name:'Discard this proposal'}).click();
+  await page.getByText('Waiting for your approval').waitFor({state:'detached',timeout:3000});
+});
 await step('assistant key screen: make and list a key', async()=>{
   await page.getByRole('button',{name:/More/}).first().click();
   await page.getByRole('button',{name:/More/}).first().click();   // second tap returns to the tab's first screen

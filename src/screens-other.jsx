@@ -290,6 +290,11 @@ function ImportScreen() {
       setPlan(null); setText(''); setPropId(null);
     } finally { setSaving(false); }
   };
+  const discardProposal = () => {
+    if (!propId || !Confirm('Throw this proposal away without saving anything?')) return;
+    D.deleteProposal(propId); toast('Proposal discarded.');
+    setPlan(null); setText(''); setPropId(null);
+  };
   const doneCount = plan ? plan.entries.filter((e) => dec[e.ref] && dec[e.ref].mode !== 'skip').length + Object.values(addAnyway).filter(Boolean).length : 0;
   return (
     <div className="screen"><Header title="Import people" onBack={D.back} />
@@ -323,7 +328,12 @@ function ImportScreen() {
               <label className="inline"><input type="checkbox" checked={!!addAnyway[s.name]} onChange={(e) => setAddAnyway((a) => ({ ...a, [s.name]: e.target.checked }))} /> Add anyway</label></li>)}</ul></Section>
           )}
           {unknownTypes.length > 0 && <Section title="New kinds of interaction"><div className="muted">These didn’t match any type you have. Tick to create a type; otherwise they’re saved as “Other” with the name kept.</div>{unknownTypes.map((l) => <label key={l} className="inline"><input type="checkbox" checked={!!newTypes[l]} onChange={(e) => setNewTypes((n) => ({ ...n, [l]: e.target.checked }))} /> Create “{l}”</label>)}</Section>}
-          <div className="row center sticky"><button className="btn" onClick={save} disabled={!doneCount || saving}>{saving ? 'Saving…' : `Save ${doneCount} to my people`}</button><button className="btn ghost" onClick={() => setPlan(null)}>Back</button></div>
+          <div className="row center sticky">
+            {doneCount > 0 || !propId
+              ? <button className="btn" onClick={save} disabled={!doneCount || saving}>{saving ? 'Saving…' : doneCount === 0 ? 'Nothing selected' : `Save ${doneCount} of ${plan.entries.length} to my people`}</button>
+              : <button className="btn danger" onClick={discardProposal}>Discard this proposal</button>}
+            {propId && doneCount > 0 && <button className="btn ghost danger" onClick={discardProposal}>Discard all</button>}
+            <button className="btn ghost" onClick={() => setPlan(null)}>Back</button></div>
         </div>
       )}
     </div>
@@ -367,6 +377,7 @@ function ImportEntry({ e, edit, cands, dec, setMode, dropped, setDropped, replac
     <section className={'card import-entry' + (dec.mode === 'skip' ? ' off' : '')}>
       <div className="card-head"><h3>{nm}</h3>
         {dec.mode !== 'skip' && <button className="link" onClick={() => setEditing(!editing)}>{editing ? 'Close' : 'Edit'}</button>}
+        {dec.mode !== 'skip' ? <button className="link danger" onClick={() => setMode('skip')}>Skip</button> : <button className="link" onClick={() => setMode(dec.personId ? 'update' : 'create')}>Include again</button>}
         <select value={dec.mode} onChange={(ev) => setMode(ev.target.value)}><option value="create">Add as new</option>{(target || cands.length > 0) && <option value="update">Update existing</option>}<option value="skip">Skip</option></select></div>
       {dec.mode !== 'skip' && cands.length > 0 && (
         <div className="matchbox">{dec.mode === 'update' ? 'Updating:' : 'Possible match:'} <select value={dec.personId || dec.suggest || cands[0].person.id} onChange={(ev) => setMode('update', ev.target.value)}>{cands.map((c) => <option key={c.person.id} value={c.person.id}>{displayName(c.person)} — {c.why}</option>)}</select></div>

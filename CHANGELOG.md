@@ -6,6 +6,10 @@ Versions use MAJOR.MINOR.PATCH. The app version lives in `package.json` (shown i
 - MAJOR: a change that needs data migration or breaks older devices.
 Bump the version in every commit that changes behavior, then add a line here.
 
+## App 0.8.2
+
+- Import review: a Skip button on each person (with Include again), a Discard this proposal button, and the Save button now reads "Save 2 of 3". When nothing is ticked on an assistant proposal it becomes Discard.
+
 ## App 0.8.1
 
 - The More tab now shows a red count badge on its icon when proposals are waiting for approval (was a small dot after the label).
