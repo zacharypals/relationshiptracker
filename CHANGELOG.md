@@ -6,6 +6,10 @@ Versions use MAJOR.MINOR.PATCH. The app version lives in `package.json` (shown i
 - MAJOR: a change that needs data migration or breaks older devices.
 Bump the version in every commit that changes behavior, then add a line here.
 
+## App 0.8.1
+
+- The More tab now shows a red count badge on its icon when proposals are waiting for approval (was a small dot after the label).
+
 ## App 0.8.0 (server 0.4.0)
 - **Assistants can attach a photo to a person.** A Claude connector proposal can now carry one small photo per person (`fields.photo` = `{data, caption}`, base64 JPEG or PNG). It is only a proposal: nothing is saved until you approve it on the Import screen, where the photo shows on the person's card with an "Add this photo" tick-box.
 - For a new person the photo becomes their main photo (so face cards for them start working). For someone who already has a photo, the new one is added only if you tick "Make this the main photo"; the old photo stays in their photos.

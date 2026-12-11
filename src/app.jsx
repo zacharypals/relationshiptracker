@@ -210,7 +210,7 @@ function App() {
         <div className={'status' + (saveStatus === 'saving' || pending ? ' show' : '')}>{saveStatus === 'saving' || pending ? 'Saving…' : ''}</div>
         {!editing && (
           <nav className="tabbar">{TABS.map(([k, label]) => (
-            <button key={k} className={tab === k ? 'on' : ''} onClick={() => { if (tab === k && stacks[k].length) { setStacks((s) => ({ ...s, [k]: [] })); } switchTab(k); }}><span className="ti">{TAB_ICONS[k]}</span><span>{label}{k === 'more' && waiting.length > 0 ? ' •' : ''}</span></button>))}</nav>
+            <button key={k} className={tab === k ? 'on' : ''} onClick={() => { if (tab === k && stacks[k].length) { setStacks((s) => ({ ...s, [k]: [] })); } switchTab(k); }}><span className="ti">{TAB_ICONS[k]}{k === 'more' && waiting.length > 0 && <span className="tab-badge" aria-hidden="true">{waiting.length > 9 ? '9+' : waiting.length}</span>}</span><span>{label}{k === 'more' && waiting.length > 0 ? <span className="sr-only">, {waiting.length} waiting for approval</span> : null}</span></button>))}</nav>
         )}
         {showPalette && <PaletteSheet onClose={() => setShowPalette(false)} />}
         <ToastHost />
