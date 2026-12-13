@@ -9,10 +9,10 @@ import { authExchange, authLogout, authenticate, googleScope } from './auth.js';
 import { backupNow, runNightlyBackups } from './backup.js';
 import { listDocs, listChanges, putDocs } from './docs.js';
 import { photosApi } from './photos.js';
-import { keysApi, mcpHandler } from './assistant.js';
+import { keysApi, mcpHandler, uploadHandler, cleanStaged } from './assistant.js';
 import { geocode } from './geocode.js';
 
-export const WORKER_VERSION = '0.4.0';
+export const WORKER_VERSION = '0.5.0';
 
 export default {
   async fetch(req, env) {
@@ -30,6 +30,8 @@ export default {
         res = await authExchange(req, env);
       } else if (path === '/auth/logout' && method === 'POST') {
         res = await authLogout(req, env);
+      } else if (path.startsWith('/upload/')) {
+        res = await uploadHandler(req, env, path.slice(8));
       } else if (path.startsWith('/mcp/')) {
         res = await mcpHandler(req, env, path.slice(5));
       } else if (path.startsWith('/api/')) {
@@ -48,6 +50,7 @@ export default {
   // Nightly Google Drive backups (cron set in wrangler.toml [triggers]).
   async scheduled(event, env, ctx) {
     ctx.waitUntil(runNightlyBackups(env, allowedEmails(env)));
+    ctx.waitUntil(cleanStaged(env));
   },
 };
 

@@ -14,9 +14,10 @@ const google = installFakeGoogle();
 
 class FakeR2 {
   constructor() { this.m = new Map(); }
-  async put(k, buf) { this.m.set(k, new Uint8Array(buf.slice ? buf.slice(0) : buf)); }
-  async get(k) { const v = this.m.get(k); return v ? { body: v } : null; }
+  async put(k, buf) { this.m.set(k, new Uint8Array(buf.slice ? buf.slice(0) : buf)); (this.t = this.t || new Map()).set(k, Date.now()); }
+  async get(k) { const v = this.m.get(k); return v ? { body: v, arrayBuffer: async () => v.buffer.slice(v.byteOffset, v.byteOffset + v.byteLength) } : null; }
   async delete(keys) { for (const k of [].concat(keys)) this.m.delete(k); }
+  async list({ prefix = '', limit = 1000 } = {}) { const objects = [...this.m.keys()].filter((k) => k.startsWith(prefix)).slice(0, limit).map((key) => ({ key, uploaded: new Date((this.t || new Map()).get(key) || 0) })); return { objects, truncated: false }; }
 }
 
 function makeEnv() {
@@ -222,7 +223,7 @@ test('connector: MCP handshake, tool list, bad keys refused, removed email locks
   const note = await call(env, 'POST', `/mcp/${k.key}`, { body: { jsonrpc: '2.0', method: 'notifications/initialized' } });
   assert.equal(note.status, 202);
   const tl = await rpc(env, k.key, 'tools/list');
-  assert.deepEqual(tl.data.result.tools.map((x) => x.name).sort(), ['get_import_format', 'list_people', 'propose_changes']);
+  assert.deepEqual(tl.data.result.tools.map((x) => x.name).sort(), ['get_import_format', 'list_people', 'propose_changes', 'start_photo_upload']);
   assert.equal((await rpc(env, 'rk_' + 'a'.repeat(40), 'ping')).status, 401);
   assert.equal((await rpc(env, 'nonsense', 'ping')).status, 401);
   assert.equal((await call(env, 'GET', `/mcp/${k.key}`)).status, 405);
@@ -341,6 +342,75 @@ test('connector text: tells assistants how to send a photo, with its limits', as
   const { session_token: t } = await signIn(env, 'christine@example.com');
   const k = await makeKey(env, t);
   const txt = (await tool(env, k.key, 'get_import_format')).content[0].text;
-  assert.match(txt, /fields\.photo/); assert.match(txt, /BASE64/); assert.match(txt, /At most 4 photos/);
+  assert.match(txt, /fields\.photo/); assert.match(txt, /start_photo_upload/); assert.match(txt, /At most 4 photos/);
   assert.equal(/No photos/.test(txt), false);
+});
+
+// ── photo uploads: the file goes straight to the server; propose_changes swaps the ref for the stored bytes ──
+const realJpeg = (n = 3000) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(n, 7), Buffer.from([0xff, 0xd9])]);
+const upUrl = async (env, key) => { const t = await tool(env, key, 'start_photo_upload'); assert.ok(!t.isError, JSON.stringify(t)); return new URL(t.content[0].text.match(/"(https:\/\/[^"]+\/upload\/[^"]+)"/)[1]).pathname; };
+const upload = (env, path, body, method = 'PUT') => call(env, method, path, { body, raw: true });
+
+test('photo upload: start_photo_upload, PUT the file, then propose with the ref; the proposal holds the exact bytes and the parked copy is removed', async () => {
+  const env = makeEnv();
+  const a = await signIn(env, 'christine@example.com');
+  const k = await makeKey(env, a.session_token);
+  const bytes = realJpeg();
+  const up = await upload(env, await upUrl(env, k.key), bytes);
+  assert.equal(up.status, 200, JSON.stringify(up.data));
+  assert.match(up.data.ref, /^up_[a-f0-9]{24}$/); assert.equal(up.data.bytes, bytes.length); assert.equal(up.data.type, 'image/jpeg');
+  assert.equal(env.PHOTOS.m.size, 1);
+  const r = await tool(env, k.key, 'propose_changes', { import: withPhoto({ ref: up.data.ref, caption: 'c' }) });
+  assert.ok(!r.isError, JSON.stringify(r)); assert.match(r.content[0].text, /1 with a photo/);
+  const prop = (await call(env, 'GET', '/api/docs', { token: a.session_token })).data.docs.find((d) => d.c === 'proposals');
+  assert.equal(prop.d.data.people[0].fields.photo.data, bytes.toString('base64'));
+  assert.equal(prop.d.data.people[0].fields.photo.ref, undefined);
+  assert.equal(env.PHOTOS.m.size, 0);
+  const again = await tool(env, k.key, 'propose_changes', { import: withPhoto({ ref: up.data.ref }) });   // already used
+  assert.equal(again.isError, true); assert.match(again.content[0].text, /not found/);
+});
+
+test('photo upload: damaged or cut-off files, wrong types, oversize, bad/expired/forged tokens, and other people\'s refs are refused', async () => {
+  const env = makeEnv();
+  const a = await signIn(env, 'christine@example.com');
+  const b = await signIn(env, 'zach@example.com');
+  const ka = await makeKey(env, a.session_token), kb = await makeKey(env, b.session_token);
+  const path = await upUrl(env, ka.key);
+  assert.equal((await upload(env, path, realJpeg().subarray(0, 1500))).status, 400);          // cut off: no end marker
+  assert.equal((await upload(env, path, Buffer.from('hello world, not an image'))).status, 400);
+  assert.equal((await upload(env, path, realJpeg(70_000))).status, 413);
+  assert.equal((await upload(env, path, new Uint8Array(0))).status, 400);
+  assert.equal((await call(env, 'GET', path)).status, 405);
+  assert.equal((await upload(env, path.slice(0, -3) + 'AAA', realJpeg())).status, 401);        // forged signature
+  assert.equal((await upload(env, '/upload/nope', realJpeg())).status, 401);
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(40, 1), Buffer.from([0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82])]);
+  assert.equal((await upload(env, path, png)).data.type, 'image/png');
+  const ok = await upload(env, path, realJpeg());
+  const theirs = await tool(env, kb.key, 'propose_changes', { import: withPhoto({ ref: ok.data.ref }) });   // Zachary can't use Christine's upload
+  assert.equal(theirs.isError, true);
+  const badRef = await tool(env, ka.key, 'propose_changes', { import: withPhoto({ ref: '../../x' }) });
+  assert.equal(badRef.isError, true); assert.match(badRef.content[0].text, /not a valid upload ref/);
+  const both = await tool(env, ka.key, 'propose_changes', { import: withPhoto({ ref: ok.data.ref, data: jpegB64() }) });
+  assert.equal(both.isError, true);
+  // expired token
+  const realNow = Date.now; Date.now = () => realNow() + 16 * 60_000;
+  try { assert.equal((await upload(env, path, realJpeg())).status, 401); } finally { Date.now = realNow; }
+  // a removed email's token stops working
+  env.ALLOWED_EMAILS = 'zach@example.com';
+  assert.equal((await upload(env, await upUrl(env, kb.key), realJpeg())).status, 200);
+  assert.equal((await upload(env, path, realJpeg())).status, 401);
+});
+
+test('photo upload: at most 20 waiting per person, and the nightly clean-up drops old unused uploads', async () => {
+  const env = makeEnv();
+  const a = await signIn(env, 'christine@example.com');
+  const k = await makeKey(env, a.session_token);
+  const path = await upUrl(env, k.key);
+  for (let i = 0; i < 20; i++) assert.equal((await upload(env, path, realJpeg())).status, 200);
+  assert.equal((await upload(env, path, realJpeg())).status, 429);
+  const { cleanStaged } = await import('../src/assistant.js');
+  const first = [...env.PHOTOS.m.keys()][0];
+  env.PHOTOS.t.set(first, Date.now() - 25 * 3600_000);
+  await cleanStaged(env);
+  assert.equal(env.PHOTOS.m.size, 19); assert.equal(env.PHOTOS.m.has(first), false);
 });

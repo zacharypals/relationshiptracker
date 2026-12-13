@@ -6,6 +6,10 @@ Versions use MAJOR.MINOR.PATCH. The app version lives in `package.json` (shown i
 - MAJOR: a change that needs data migration or breaks older devices.
 Bump the version in every commit that changes behavior, then add a line here.
 
+## Server 0.5.0 (app unchanged, 0.8.2)
+
+- Assistants can upload a photo FILE instead of typing image data: new connector tool `start_photo_upload` returns a 15-minute signed address; PUT the file there, get a `ref`, and send `fields.photo = {ref, caption}` in `propose_changes`. The server checks that the file is a complete JPEG/PNG (60 KB max), parks it for 24 hours (20 per person, cleaned nightly), and puts the exact bytes into the proposal. Hand-typed base64 (`data`) still works but is no longer recommended.
+
 ## App 0.8.2
 
 - Import review: a Skip button on each person (with Include again), a Discard this proposal button, and the Save button now reads "Save 2 of 3". When nothing is ticked on an assistant proposal it becomes Discard.
