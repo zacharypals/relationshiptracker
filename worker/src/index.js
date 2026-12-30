@@ -9,10 +9,10 @@ import { authExchange, authLogout, authenticate, googleScope } from './auth.js';
 import { backupNow, runNightlyBackups } from './backup.js';
 import { listDocs, listChanges, putDocs } from './docs.js';
 import { photosApi } from './photos.js';
-import { keysApi, mcpHandler, uploadHandler, cleanStaged } from './assistant.js';
+import { keysApi, mcpHandler, uploadHandler, cleanStaged, inboxApi } from './assistant.js';
 import { geocode } from './geocode.js';
 
-export const WORKER_VERSION = '0.5.0';
+export const WORKER_VERSION = '0.6.0';
 
 export default {
   async fetch(req, env) {
@@ -74,6 +74,7 @@ async function routeApi(req, env, url, user) {
   if (path === '/api/changes' && method === 'GET') return listChanges(env, user, url.searchParams.get('since'));
   if (path === '/api/geocode' && method === 'GET') return geocode(env, url);
   if (path.startsWith('/api/assistant-keys')) return keysApi(req, env, url, user);
+  if (path.startsWith('/api/inbox-photos/')) return inboxApi(req, env, url, user);
   if (path.startsWith('/api/photos/')) return photosApi(req, env, url, user);
   return json({ error: 'not_found' }, 404);
 }

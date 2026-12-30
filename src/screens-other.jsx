@@ -271,17 +271,36 @@ function ImportScreen() {
     return out;
   };
   const [saving, setSaving] = useState(false);
+  const [pics, setPics] = useState({});   // ref → { blob } once the photo is loaded, or { error }
+  const [crops, setCrops] = useState({});   // ref → { x, y, zoom }
+  useEffect(() => {
+    let live = true;
+    setPics({}); setCrops({});
+    ((plan && plan.entries) || []).filter((e) => e.photo).forEach(async (e) => {
+      let got;
+      try {
+        const blob = e.photo.inbox ? await rawGet(`/api/inbox-photos/${e.photo.inbox}`) : importPhotoBlob(e.photo);
+        got = blob ? { blob } : { error: 'This photo has expired.' };
+      } catch { got = { error: "Couldn't load this photo. Check your connection and reopen the review." }; }
+      if (live) setPics((m) => ({ ...m, [e.ref]: got }));
+    });
+    return () => { live = false; };
+  }, [plan && plan.entries.map((e) => (e.photo ? e.ref + (e.photo.inbox || e.photo.data.length) : '')).join('|'), propId]);
   const save = async () => {
     if (saving) return;
     setSaving(true);
     try {
       const names = Object.keys(addAnyway).filter((k) => addAnyway[k]);
       const decisions = decisionsFor();
+      if (plan.entries.some((e) => photoWillApply(e, decisions[e.ref], D.people) && !(pics[e.ref] && pics[e.ref].blob))) {
+        toast('A photo hasn’t loaded. Wait a moment, or untick “Add this photo” to save without it.');
+        return;
+      }
       // Photos first: store the bytes on this device (it shrinks them and queues the upload), then the people just point at them.
       const photoIds = {}; let photoFailed = 0;
       for (const e of plan.entries) {
         if (!photoWillApply(e, decisions[e.ref], D.people)) continue;
-        try { photoIds[e.ref] = await Photos.add(importPhotoBlob(e.photo)); } catch { photoFailed++; }
+        try { photoIds[e.ref] = await Photos.add(await cropToSquare(pics[e.ref].blob, crops[e.ref])); } catch { photoFailed++; }
       }
       const res = applyImport(plan, decisions, { people: D.people, groups: D.groups, interactions: D.interactions, settings: D.settings }, { addAnyway: names, newTypes: unknownTypes.filter((l) => newTypes[l]), photoIds });
       D.applyImportResult(res);
@@ -322,7 +341,7 @@ function ImportScreen() {
           {warns.length > 0 && <details className="warn"><summary>{warns.length} thing(s) were cleaned up</summary><ul>{warns.map((w, i) => <li key={i}>{w}</li>)}</ul></details>}
           {plan.entries.map((e) => <ImportEntry key={e.ref} e={e} edit={(fn) => editEntry(e.ref, fn)} cands={cands[e.ref] || []} dec={dec[e.ref] || { mode: 'create' }} setMode={(m, pid) => setMode(e.ref, m, pid)}
             dropped={dropped[e.ref] || {}} setDropped={(f) => setDropped((d) => ({ ...d, [e.ref]: f(d[e.ref] || {}) }))}
-            replace={replace[e.ref] || {}} setReplace={(f) => setReplace((d) => ({ ...d, [e.ref]: f(d[e.ref] || {}) }))} people={D.people} />)}
+            replace={replace[e.ref] || {}} setReplace={(f) => setReplace((d) => ({ ...d, [e.ref]: f(d[e.ref] || {}) }))} people={D.people} pic={pics[e.ref]} crop={crops[e.ref]} setCrop={(c) => setCrops((m) => ({ ...m, [e.ref]: c }))} />)}
           {plan.skipped.length > 0 && (
             <Section title="Mentioned, not added"><ul className="plain">{plan.skipped.map((s) => <li key={s.name}><b>{s.name}</b> <span className="muted">{s.reason}</span>
               <label className="inline"><input type="checkbox" checked={!!addAnyway[s.name]} onChange={(e) => setAddAnyway((a) => ({ ...a, [s.name]: e.target.checked }))} /> Add anyway</label></li>)}</ul></Section>
@@ -340,7 +359,35 @@ function ImportScreen() {
   );
 }
 const CARD_LIST_LABELS = { projects: 'Project', memoryCues: 'Memory cue', memorableThings: 'Memorable thing', workingOn: 'Working on', memorableConversations: 'Conversation', reconnectIdeas: 'Reconnect idea' };
-function ImportEntry({ e, edit, cands, dec, setMode, dropped, setDropped, replace, setReplace, people }) {
+// The whole picture with the square that will be kept: tap to move it, slide to zoom.
+function CropPreview({ pic, crop, setCrop }) {
+  const [url, setUrl] = useState('');
+  const [dim, setDim] = useState(null);
+  useEffect(() => {
+    if (!pic || !pic.blob) return undefined;
+    const u = URL.createObjectURL(pic.blob);
+    setUrl(u); setDim(null);
+    return () => URL.revokeObjectURL(u);
+  }, [pic && pic.blob]);
+  if (pic && pic.error) return <div className="import-photo-msg">{pic.error}</div>;
+  if (!url) return <div className="import-photo-msg">Loading photo…</div>;
+  const c = crop || {};
+  const r = dim && cropSquare(dim.w, dim.h, c);
+  const tap = (ev) => {
+    const b = ev.currentTarget.getBoundingClientRect();
+    setCrop({ ...c, x: (ev.clientX - b.left) / b.width, y: (ev.clientY - b.top) / b.height });
+  };
+  return (
+    <div className="crop">
+      <div className="crop-box" onClick={tap}>
+        <img alt="Photo to add" src={url} onLoad={(ev) => setDim({ w: ev.target.naturalWidth, h: ev.target.naturalHeight })} />
+        {r && <span className="crop-frame" style={{ left: `${(r.sx / dim.w) * 100}%`, top: `${(r.sy / dim.h) * 100}%`, width: `${(r.size / dim.w) * 100}%`, height: `${(r.size / dim.h) * 100}%` }} />}
+      </div>
+      <input type="range" aria-label="Zoom" min="1" max="4" step="0.1" value={c.zoom || 1} onChange={(ev) => setCrop({ ...c, zoom: Number(ev.target.value) })} />
+    </div>
+  );
+}
+function ImportEntry({ e, edit, cands, dec, setMode, dropped, setDropped, replace, setReplace, people, pic, crop, setCrop }) {
   const f = e.fields;
   const nm = [(f.name || {}).first, (f.name || {}).last].filter(Boolean).join(' ') || e.match.names[0] || 'Unnamed';
   const target = dec.mode === 'update' ? people[dec.personId] : null;
@@ -387,10 +434,12 @@ function ImportEntry({ e, edit, cands, dec, setMode, dropped, setDropped, replac
       {clash('headline', 'Headline', f.headline)}
       {e.photo && (
         <div className={'import-photo-row' + (dropped['photo:0'] ? ' off' : '')}>
-          <img className="import-photo" alt="" src={`data:${e.photo.mime};base64,${e.photo.data}`} />
+          <CropPreview pic={pic} crop={crop} setCrop={setCrop} />
           <div>
             <label className="inline"><input type="checkbox" checked={!dropped['photo:0']} onChange={(ev) => setDropped((d) => ({ ...d, 'photo:0': !ev.target.checked }))} /> Add this photo</label>
             {e.photo.caption && <div className="muted">{e.photo.caption}</div>}
+            {e.photo.source && <div className="small"><a href={e.photo.source} target="_blank" rel="noopener noreferrer">From {new URL(e.photo.source).hostname}</a></div>}
+            {pic && pic.blob && <div className="muted small">Tap the face to centre it.</div>}
             {target && (target.photos || []).length > 0 && !dropped['photo:0'] && (
               <div className="clash">They already have a photo. <label className="inline"><input type="checkbox" checked={!!replace.photo} onChange={(ev) => setReplace((r) => ({ ...r, photo: ev.target.checked }))} /> Make this the main photo</label> (the old one stays in their photos). Otherwise it isn’t added.</div>
             )}

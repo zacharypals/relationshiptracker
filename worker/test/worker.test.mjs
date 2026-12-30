@@ -223,7 +223,7 @@ test('connector: MCP handshake, tool list, bad keys refused, removed email locks
   const note = await call(env, 'POST', `/mcp/${k.key}`, { body: { jsonrpc: '2.0', method: 'notifications/initialized' } });
   assert.equal(note.status, 202);
   const tl = await rpc(env, k.key, 'tools/list');
-  assert.deepEqual(tl.data.result.tools.map((x) => x.name).sort(), ['get_import_format', 'list_people', 'propose_changes', 'start_photo_upload']);
+  assert.deepEqual(tl.data.result.tools.map((x) => x.name).sort(), ['add_photo_file', 'get_import_format', 'list_people', 'propose_changes', 'start_photo_upload']);
   assert.equal((await rpc(env, 'rk_' + 'a'.repeat(40), 'ping')).status, 401);
   assert.equal((await rpc(env, 'nonsense', 'ping')).status, 401);
   assert.equal((await call(env, 'GET', `/mcp/${k.key}`)).status, 405);
@@ -413,4 +413,70 @@ test('photo upload: at most 20 waiting per person, and the nightly clean-up drop
   env.PHOTOS.t.set(first, Date.now() - 25 * 3600_000);
   await cleanStaged(env);
   assert.equal(env.PHOTOS.m.size, 19); assert.equal(env.PHOTOS.m.has(first), false);
+});
+
+// ── photos by web address and by attached file ──
+const serve = (routes) => {
+  const prev = globalThis.fetch; const seen = [];
+  globalThis.fetch = async (u) => { seen.push(String(u)); const r = routes[String(u)]; return r ? r() : new Response('no', { status: 404 }); };
+  return { seen, restore: () => { globalThis.fetch = prev; } };
+};
+const img = (bytes) => () => new Response(bytes, { headers: { 'Content-Type': 'image/jpeg' } });
+const setup = async () => { const env = makeEnv(); const a = await signIn(env, 'christine@example.com'); const k = await makeKey(env, a.session_token); return { env, a, k }; };
+const proposal = async (env, a) => (await call(env, 'GET', '/api/docs', { token: a.session_token })).data.docs.find((d) => d.c === 'proposals');
+
+test('photo by url: a small image rides in the proposal; a big one waits in a private inbox only its owner can read', async () => {
+  const { env, a, k } = await setup();
+  const small = realJpeg(), big = realJpeg(300_000);
+  let ph;
+  const net = serve({ 'https://img.example.com/s.jpg': img(small), 'https://img.example.com/b.jpg': () => new Response(null, { status: 302, headers: { Location: '/real.jpg' } }), 'https://img.example.com/real.jpg': img(big) });
+  try {
+    const r = await tool(env, k.key, 'propose_changes', { import: withPhoto({ url: 'https://img.example.com/s.jpg', inbox: 'in_' + 'a'.repeat(24) }) });
+    assert.ok(!r.isError, JSON.stringify(r));
+    ph = (await proposal(env, a)).d.data.people[0].fields.photo;
+    assert.equal(ph.data, small.toString('base64')); assert.equal(ph.source, 'https://img.example.com/s.jpg'); assert.equal(ph.inbox, undefined); assert.equal(ph.url, undefined);
+    env.DB && await env.DB.prepare("DELETE FROM docs WHERE collection = 'proposals'").run();
+    assert.ok(!(await tool(env, k.key, 'propose_changes', { import: withPhoto({ url: 'https://img.example.com/b.jpg' }) })).isError);
+    ph = (await proposal(env, a)).d.data.people[0].fields.photo;
+    assert.match(ph.inbox, /^in_[a-f0-9]{24}$/); assert.equal(ph.data, undefined);
+  } finally { net.restore(); }
+  const got = await call(env, 'GET', '/api/inbox-photos/' + ph.inbox, { token: a.session_token });
+  assert.equal(got.status, 200); assert.equal(got.bytes.length, big.length); assert.equal(got.headers.get('Content-Type'), 'image/jpeg');
+  assert.equal((await call(env, 'GET', '/api/inbox-photos/' + ph.inbox)).status, 401);
+  const other = await signIn(env, 'zach@example.com');
+  assert.equal((await call(env, 'GET', '/api/inbox-photos/' + ph.inbox, { token: other.session_token })).status, 404);
+  await call(env, 'DELETE', '/api/inbox-photos/' + ph.inbox, { token: a.session_token });
+  assert.equal(env.PHOTOS.m.size, 0);
+});
+
+test('photo by url: unsafe addresses are never fetched; web pages, errors and huge files are refused and nothing is left behind', async () => {
+  const { env, k } = await setup();
+  const net = serve({ 'https://x.example.com/page': () => new Response('<html></html>'), 'https://x.example.com/huge': img(realJpeg(5_100_000)), 'https://x.example.com/hop': () => new Response(null, { status: 302, headers: { Location: 'https://127.0.0.1/a.jpg' } }), 'https://x.example.com/big': img(realJpeg(100_000)) });
+  try {
+    for (const url of ['http://x.example.com/a.jpg', 'https://127.0.0.1/a.jpg', 'https://[::1]/a.jpg', 'https://localhost/a.jpg', 'https://box.internal/a.jpg', 'https://u:p@x.example.com/a.jpg', 'https://x.example.com:8443/a.jpg', 'https://2130706433/a.jpg', 'nope', 5]) {
+      const r = await tool(env, k.key, 'propose_changes', { import: withPhoto({ url }) });
+      assert.equal(r.isError, true, String(url));
+    }
+    assert.equal(net.seen.length, 0);
+    for (const p of ['page', 'huge', 'hop', 'missing']) assert.equal((await tool(env, k.key, 'propose_changes', { import: withPhoto({ url: 'https://x.example.com/' + p }) })).isError, true, p);
+    const two = { ...goodImport, people: ['big', 'missing'].map((p, i) => ({ ref: 't' + i, fields: { name: { first: 'P' + i }, headline: 'x', photo: { url: 'https://x.example.com/' + p } } })) };
+    assert.equal((await tool(env, k.key, 'propose_changes', { import: two })).isError, true);
+    assert.equal(env.PHOTOS.m.size, 0);
+  } finally { net.restore(); }
+});
+
+test('photo by attached file: add_photo_file is declared as a file input and returns a ref that propose_changes accepts', async () => {
+  const { env, a, k } = await setup();
+  const tools = (await call(env, 'POST', '/mcp/' + k.key, { body: { jsonrpc: '2.0', id: 1, method: 'tools/list' } })).data.result.tools;
+  assert.deepEqual(tools.find((t) => t.name === 'add_photo_file')._meta['openai/fileParams'], ['file']);
+  const net = serve({ 'https://files.example.com/x': img(realJpeg(200_000)) });
+  let ref;
+  try {
+    const r = await tool(env, k.key, 'add_photo_file', { file: { download_url: 'https://files.example.com/x', file_id: 'f1' } });
+    assert.ok(!r.isError, JSON.stringify(r)); ref = r.content[0].text.match(/up_[a-f0-9]{24}/)[0];
+  } finally { net.restore(); }
+  assert.ok(!(await tool(env, k.key, 'propose_changes', { import: withPhoto({ ref }) })).isError);
+  assert.match((await proposal(env, a)).d.data.people[0].fields.photo.inbox, /^in_/);
+  assert.equal(env.PHOTOS.m.size, 1);
+  assert.equal((await tool(env, k.key, 'add_photo_file', {})).isError, true);
 });

@@ -16,7 +16,7 @@ globalThis.fetch = async (input, init) => {
   return Response.json({ result: { addressMatches: [{ matchedAddress: 'X', coordinates: { x: -118.4488, y: 34.1867 } }] } });
 };
 const ORIGIN = 'http://localhost:8123';
-class R2 { constructor(){this.m=new Map();} async put(k,b){this.m.set(k,new Uint8Array(b));} async get(k){const v=this.m.get(k);return v?{body:v}:null;} async delete(k){for(const x of [].concat(k))this.m.delete(x);} }
+class R2 { constructor(){this.m=new Map();} async put(k,b){this.m.set(k,new Uint8Array(b));} async get(k){const v=this.m.get(k);return v?{body:v,arrayBuffer:async()=>v.slice().buffer}:null;} async list({prefix=''}={}){return{objects:[...this.m.keys()].filter(k=>k.startsWith(prefix)).map(key=>({key,uploaded:new Date()})),truncated:false};} async delete(k){for(const x of [].concat(k))this.m.delete(x);} }
 const env = { DB: makeD1(path.join(root,'worker/migrations')), PHOTOS: new R2(), ALLOWED_ORIGIN: ORIGIN, REDIRECT_URI: ORIGIN+'/oauth.html', GOOGLE_CLIENT_ID:'cid', GOOGLE_CLIENT_SECRET:'s', ALLOWED_EMAILS:'christine@example.com', TOKEN_ENC_KEY: Buffer.alloc(32,7).toString('base64') };
 const ex = await worker.fetch(new Request('https://api.test/auth/exchange',{method:'POST',headers:{Origin:ORIGIN,'Content-Type':'application/json'},body:JSON.stringify({code:'code:christine@example.com',redirect_uri:ORIGIN+'/oauth.html'})}),env).then(r=>r.json());
 const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.png':'image/png'};
@@ -178,7 +178,7 @@ await step('assistant proposal with a photo: preview on the review card, saved a
   await page.getByRole('button',{name:/More/}).first().click();
   await page.getByText(/Import people \(1 waiting\)/).click();
   await page.getByRole('button',{name:'Review',exact:true}).first().click();
-  await page.locator('img.import-photo').waitFor({timeout:4000});
+  await page.locator('.crop img').waitFor({timeout:4000});
   await page.getByText('Add this photo').waitFor({timeout:2000});
   await page.screenshot({path:'/tmp/s-import-photo.png'});
   await page.getByRole('button',{name:/^Save \d+/}).click();
@@ -188,6 +188,29 @@ await step('assistant proposal with a photo: preview on the review card, saved a
   await page.getByText('Photoed').first().click();
   await page.locator('img').first().waitFor({timeout:4000});
   await page.screenshot({path:'/tmp/s-photo-profile.png'});
+});
+await step('photo by web address: waits in the inbox, shows its site, can be cropped, saved square', async()=>{
+  // a noisy 900x1200 picture, so it is too big to ride inside the proposal
+  const big = Buffer.from(await page.evaluate(()=>{const c=document.createElement('canvas');c.width=900;c.height=1200;const x=c.getContext('2d');for(let i=0;i<900;i+=3)for(let j=0;j<1200;j+=3){x.fillStyle=`hsl(${Math.random()*360},60%,50%)`;x.fillRect(i,j,3,3);}return c.toDataURL('image/jpeg',0.9).split(',')[1];}),'base64');
+  const prev=globalThis.fetch; globalThis.fetch=async(i,n)=>String(i)==='https://pictures.example.com/pat.jpg'?new Response(big):prev(i,n);
+  const W=async(m,p,b,h={})=>(await worker.fetch(new Request('https://api.test'+p,{method:m,headers:{Origin:ORIGIN,'Content-Type':'application/json',...h},body:JSON.stringify(b)}),env)).json();
+  const k=await W('POST','/api/assistant-keys',{label:'Link photo'},{Authorization:'Bearer '+ex.session_token});
+  const r=await W('POST','/mcp/'+k.key,{jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'propose_changes',arguments:{import:{schema:'relationship-app-import',version:1,sourceLabel:'Linked photo (fictional)',people:[{ref:'tmp-1',action:'create',fields:{name:{first:'Linked',last:'Lee'},headline:'Photo by link',photo:{url:'https://pictures.example.com/pat.jpg'}}}]}}}});
+  globalThis.fetch=prev; if(r.result.isError) throw new Error(JSON.stringify(r.result));
+  await page.reload(); await page.getByRole('button',{name:/More/}).first().click(); await page.getByText('Import people').first().click();
+  await page.getByRole('button',{name:'Review'}).first().click();
+  await page.getByText('From pictures.example.com').waitFor({timeout:5000});
+  await page.locator('.crop-frame').waitFor({timeout:4000});
+  const before=await page.locator('.crop-frame').getAttribute('style');
+  await page.locator('.crop input[type=range]').fill('2'); await page.locator('.crop-box').click({position:{x:40,y:40}});
+  if(await page.locator('.crop-frame').getAttribute('style')===before) throw new Error('crop did not move');
+  await page.screenshot({path:'/tmp/s-crop.png'});
+  const had=new Set(env.PHOTOS.m.keys());
+  await page.getByRole('button',{name:/^Save/}).last().click();
+  for(let i=0;i<40 && [...env.PHOTOS.m.keys()].filter(k=>k.startsWith('u/')&&!had.has(k)).length<2;i++) await page.waitForTimeout(150);
+  const full=[...env.PHOTOS.m.keys()].find(k=>k.startsWith('u/')&&!had.has(k)&&!k.endsWith('-t.jpg'));
+  const dim=await page.evaluate(async(b)=>{const i=new Image();i.src='data:image/jpeg;base64,'+b;await i.decode();return[i.naturalWidth,i.naturalHeight];},Buffer.from(env.PHOTOS.m.get(full)).toString('base64'));
+  if(dim[0]!==450||dim[1]!==450) throw new Error('expected a 450px square, got '+dim);
 });
 await step('import review: Skip a person, Save turns into Discard, discarding removes the proposal', async()=>{
   const W=(m,u,b,h={})=>worker.fetch(new Request('https://api.test'+u,{method:m,headers:{Origin:ORIGIN,'Content-Type':'application/json',...h},body:b?JSON.stringify(b):undefined}),env).then(r=>r.json());

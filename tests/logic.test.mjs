@@ -504,3 +504,13 @@ test('import photos: the bytes round-trip to a Blob of the right type', async ()
   const bl = L.importPhotoBlob({ data: JPG, mime: 'image/jpeg' });
   assert.equal(bl.type, 'image/jpeg'); assert.deepEqual([...new Uint8Array(await bl.arrayBuffer())], [0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4, 5, 6, 7, 8]);
 });
+
+test('import photos: a waiting (inbox) photo and its source survive cleaning; junk is dropped; the crop square stays inside the picture', () => {
+  const id = 'in_' + 'b'.repeat(24);
+  assert.deepEqual(L.cleanImportPhoto({ inbox: id, source: 'https://a.example/x.jpg', caption: 'IMDb' }), { inbox: id, caption: 'IMDb', source: 'https://a.example/x.jpg' });
+  assert.equal(L.cleanImportPhoto({ inbox: '../x' }), undefined);
+  assert.equal(L.cleanImportPhoto({ inbox: id, source: 'javascript:alert(1)' }).source, undefined);
+  assert.deepEqual(L.cropSquare(400, 600), { sx: 0, sy: 40, size: 400 });
+  assert.deepEqual(L.cropSquare(600, 400, { x: 1, y: 1, zoom: 2 }), { sx: 400, sy: 200, size: 200 });
+  assert.deepEqual(L.cropSquare(100, 100, { x: 0, y: 0, zoom: 99 }), { sx: 0, sy: 0, size: 20 });
+});

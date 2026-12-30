@@ -322,7 +322,13 @@ const IMPORT_PERSON_FIELDS = ['name', 'address', 'headline', 'work', 'projects',
 // A photo that came with an import (from an assistant): { data: base64 JPEG/PNG, caption? }. Checked here, shrunk and stored only when approved.
 const IMPORT_PHOTO_MAX_CHARS = 80000;
 function cleanImportPhoto(v, warn = () => {}, path = 'photo') {
-  if (!v || typeof v !== 'object' || typeof v.data !== 'string') return undefined;
+  if (!v || typeof v !== 'object') return undefined;
+  const source = typeof v.source === 'string' && /^https:\/\//.test(v.source) ? v.source.slice(0, 2000) : '';
+  if (typeof v.inbox === 'string' && /^in_[a-f0-9]{24}$/.test(v.inbox)) {   // a bigger photo waiting on the server
+    const c = typeof v.caption === 'string' && !isPlaceholder(v.caption) ? v.caption.trim().slice(0, 200) : '';
+    return { inbox: v.inbox, ...(c ? { caption: c } : {}), ...(source ? { source } : {}) };
+  }
+  if (typeof v.data !== 'string') return undefined;
   const data = v.data.replace(/^data:image\/[a-z+.-]+;base64,/i, '').replace(/\s+/g, '');
   if (!data) return undefined;
   if (data.length > IMPORT_PHOTO_MAX_CHARS) { warn(`${path}: photo is too large and was left out`); return undefined; }
@@ -330,7 +336,7 @@ function cleanImportPhoto(v, warn = () => {}, path = 'photo') {
   const mime = data.startsWith('/9j/') ? 'image/jpeg' : data.startsWith('iVBORw0KGgo') ? 'image/png' : '';
   if (!mime) { warn(`${path}: photo isn't a JPEG or PNG and was left out`); return undefined; }
   const caption = typeof v.caption === 'string' && !isPlaceholder(v.caption) ? v.caption.trim().slice(0, 200) : '';
-  return { data, mime, ...(caption ? { caption } : {}) };
+  return { data, mime, ...(caption ? { caption } : {}), ...(source ? { source } : {}) };
 }
 // Will this entry's photo be saved? Not if she skipped the entry or unticked the photo; for an existing person only when they
 // have no photo yet or she chose to replace the main one.
@@ -341,6 +347,12 @@ function photoWillApply(entry, dec, people) {
   const base = people && people[dec.personId];
   if (!base) return false;
   return !(base.photos || []).length || !!(dec.replace && dec.replace.photo);
+}
+// The square cut from a w×h picture: centred on (x, y) as fractions of the picture, zoom 1 = the largest square that fits.
+function cropSquare(w, h, c = {}) {
+  const size = Math.max(1, Math.round(Math.min(w, h) / Math.min(5, Math.max(1, c.zoom || 1))));
+  const at = (frac, len) => Math.round(Math.min(len - size, Math.max(0, frac * len - size / 2)));
+  return { sx: at(c.x === undefined ? 0.5 : c.x, w), sy: at(c.y === undefined ? 0.4 : c.y, h), size };
 }
 function importPhotoBlob(photo) {
   const bin = atob(photo.data); const bytes = new Uint8Array(bin.length);

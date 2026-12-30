@@ -117,3 +117,18 @@ async function shrink(file, edge, quality) {
   if (!blob) throw new Error('Could not prepare the photo.');
   return { blob, width: cw, height: ch };
 }
+
+// Cuts the chosen square out of a picture (see cropSquare in logic.js) before it is stored.
+async function cropToSquare(blob, crop) {
+  const url = URL.createObjectURL(blob);
+  try {
+    const im = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error("That file isn't a photo this browser can read.")); i.src = url; });
+    const { sx, sy, size } = cropSquare(im.naturalWidth, im.naturalHeight, crop);
+    const out = Math.min(size, PHOTO_FULL_EDGE);
+    const canvas = document.createElement('canvas'); canvas.width = out; canvas.height = out;
+    canvas.getContext('2d').drawImage(im, sx, sy, size, size, 0, 0, out, out);
+    const cut = await new Promise((res) => canvas.toBlob(res, 'image/jpeg', 0.92));
+    if (!cut) throw new Error('Could not crop the photo.');
+    return cut;
+  } finally { URL.revokeObjectURL(url); }
+}

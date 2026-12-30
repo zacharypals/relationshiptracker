@@ -1,18 +1,20 @@
 // Assistant access: lets an AI assistant (e.g. Claude, through a custom connector) SEND proposed changes.
 //
 //   /api/assistant-keys   (signed-in app session)  create / list / revoke keys
-//   /mcp/<key>            (assistant)              MCP tools: get_import_format, list_people, propose_changes
+//   /mcp/<key>            (assistant)              MCP tools: get_import_format, list_people, start_photo_upload, add_photo_file, propose_changes
+//   /api/inbox-photos/<id> (signed-in app)        a waiting photo too big to ride inside its proposal
 //
 //   /upload/<token>      (assistant, one photo)    raw JPEG/PNG bytes → a short-lived upload ref (see below)
 //
 // A proposal is saved as a document in the user's own "proposals" collection. The app shows it on the Import screen,
 // where the user reviews, edits and approves it. The assistant never writes people, interactions or photos directly:
-// a photo can only ride inside a proposal (small, base64), and becomes a real photo only when the user approves it.
+// a photo only waits with a proposal (inside it, or in the inbox), and becomes a real photo only when the user approves it.
 // Reading is limited to a short roster (names, headlines, handles, group names): no notes, no private items.
 
 import { json, sha256Hex, randomToken, allowedEmails, b64ToBytes, bytesToB64 } from './util.js';
 import { putDocs } from './docs.js';
 import { IMPORT_FORMAT } from './format.js';
+import { fetchImage, imageType } from './remote.js';
 
 const MAX_ACTIVE_KEYS = 5;
 const MAX_PENDING = 20;
@@ -29,6 +31,12 @@ const STAGE_TTL_MS = 24 * 3600_000;
 const UPLOAD_TOKEN_MS = 15 * 60_000;
 const REF_RE = /^up_[a-f0-9]{24}$/;
 const stageKey = (userId, ref) => `stage/${userId}/${ref}`;
+// Photos too big to ride inside a proposal wait here until the app fetches them for approval.
+const inboxKey = (userId, id) => `inbox/${userId}/${id}`;
+const INBOX_TTL_MS = 30 * 24 * 3600_000;
+const MAX_INBOX_PER_USER = 100;
+const INBOX_ID_RE = /^in_[a-f0-9]{24}$/;
+const newRef = (prefix) => prefix + [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, '0')).join('');
 
 // ── Key management (signed-in app) ──
 export async function keysApi(req, env, url, user) {
@@ -76,8 +84,26 @@ const TOOLS = [
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
+    name: 'add_photo_file',
+    description: 'Takes ONE photo file the user attached to the chat (JPEG, PNG or WebP, up to 5 MB) and returns a ref to use in propose_changes as fields.photo = {ref, caption}.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        file: {
+          type: 'object',
+          properties: { download_url: { type: 'string' }, file_id: { type: 'string' }, mime_type: { type: 'string' }, file_name: { type: 'string' } },
+          required: ['download_url', 'file_id'],
+          additionalProperties: false,
+        },
+      },
+      required: ['file'],
+      additionalProperties: false,
+    },
+    _meta: { 'openai/fileParams': ['file'] },   // ChatGPT fills this in with a temporary link to the attached file
+  },
+  {
     name: 'propose_changes',
-    description: 'Sends people to add or update to the app as a PROPOSAL. Nothing is saved until the user reviews and approves it in the app (More → Import). Follow the format from get_import_format. For people already in the app use action "update" with match.existingId from list_people. A small photo can be attached per person (fields.photo, see the format).',
+    description: 'Sends people to add or update to the app as a PROPOSAL. Nothing is saved until the user reviews and approves it in the app (More → Import). Follow the format from get_import_format. For people already in the app use action "update" with match.existingId from list_people. A small photo can be attached per person (fields.photo, see the format): easiest is {url: "<direct https link to the image>"}, which the server downloads.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -134,7 +160,7 @@ async function rpc(env, auth, msg) {
       return rpcOk(id, {
         protocolVersion: (msg.params && msg.params.protocolVersion) || PROTOCOL,
         capabilities: { tools: {} },
-        serverInfo: { name: 'rolodex', version: '0.4.0' },
+        serverInfo: { name: 'rolodex', version: '0.6.0' },
         instructions: 'Add or update people in the user\'s Rolodex app. Call get_import_format first. Changes are only proposals: the user approves them in the app.',
       });
     case 'ping': return rpcOk(id, {});
@@ -146,6 +172,7 @@ async function rpc(env, auth, msg) {
         if (name === 'get_import_format') return rpcOk(id, text(IMPORT_FORMAT + '\n\nFORMAT EXAMPLE and field list: see the FORMAT section above. Send the JSON object as `import` to propose_changes.'));
         if (name === 'list_people') return rpcOk(id, text(await roster(env, auth.user_id, String(args.search || ''))));
         if (name === 'start_photo_upload') return rpcOk(id, text(...(await startUpload(env, auth))));
+        if (name === 'add_photo_file') return rpcOk(id, text(...(await addFile(env, auth, args))));
         if (name === 'propose_changes') return rpcOk(id, text(...(await propose(env, auth, args))));
         return rpcErr(id, -32602, 'Unknown tool');
       } catch (e) {
@@ -188,16 +215,21 @@ async function propose(env, auth, args) {
   if (!imp || typeof imp !== 'object' || Array.isArray(imp)) return ['`import` must be a JSON object. Nothing was sent.', true];
   if (!Array.isArray(imp.people) || imp.people.length === 0) return ['`import.people` must be a non-empty list. Nothing was sent.', true];
   if (imp.people.length > MAX_PEOPLE_PER_PROPOSAL) return [`Too many people (${imp.people.length}). Send at most ${MAX_PEOPLE_PER_PROPOSAL} per call.`, true];
+  // Refuse too many photos before downloading any of them.
+  const asked = imp.people.filter((p) => p && p.fields && p.fields.photo !== undefined).length;
+  if (asked > MAX_PHOTOS_PER_PROPOSAL) return [`Too many photos in one call (the limit is ${MAX_PHOTOS_PER_PROPOSAL}). Nothing was sent.`, true];
   const staged = [];
-  const refErr = await resolveRefs(env, auth, imp, staged);
-  if (refErr) return [refErr + ' Nothing was sent.', true];
+  const inbox = [];
+  const drop = () => Promise.all(inbox.map((k) => env.PHOTOS.delete(k).catch(() => {})));
+  const refErr = await resolvePhotos(env, auth, imp, staged, inbox);
+  if (refErr) { await drop(); return [refErr + ' Nothing was sent.', true]; }
   const photoCheck = checkPhotos(imp);
-  if (photoCheck.error) return [photoCheck.error + ' Nothing was sent.', true];
+  if (photoCheck.error) { await drop(); return [photoCheck.error + ' Nothing was sent.', true]; }
   // The size cap covers everything except the photo bytes, which have their own limits above.
   const serialized = JSON.stringify(imp, (k, v) => (k === 'photo' && v && typeof v === 'object' && typeof v.data === 'string' ? { ...v, data: '' } : v));
-  if (serialized.length > MAX_PROPOSAL_CHARS) return ['That proposal is too large. Split it into smaller calls.', true];
+  if (serialized.length > MAX_PROPOSAL_CHARS) { await drop(); return ['That proposal is too large. Split it into smaller calls.', true]; }
   const pending = (await docsOf(env, auth.user_id, 'proposals')).filter((p) => p.status === 'pending');
-  if (pending.length >= MAX_PENDING) return [`There are already ${pending.length} proposals waiting. Ask the user to review them in the app first.`, true];
+  if (pending.length >= MAX_PENDING) { await drop(); return [`There are already ${pending.length} proposals waiting. Ask the user to review them in the app first.`, true]; }
   const id = 'pr_' + crypto.randomUUID().replace(/-/g, '').slice(0, 16);
   const doc = {
     id, status: 'pending', createdAt: new Date().toISOString(), from: auth.label,
@@ -206,7 +238,7 @@ async function propose(env, auth, args) {
     data: imp,
   };
   const res = await putDocs(env, { id: auth.user_id }, { docs: [{ c: 'proposals', i: id, b: 0, j: JSON.stringify(doc) }] });
-  if (res.status !== 200) return ['The proposal could not be saved. Nothing was sent.', true];
+  if (res.status !== 200) { await drop(); return ['The proposal could not be saved. Nothing was sent.', true]; }
   await Promise.all(staged.map((k) => env.PHOTOS.delete(k).catch(() => {})));
   const withPhotos = photoCheck.count ? ` (${photoCheck.count} with a photo)` : '';
   return [`Sent ${doc.counts.people} ${doc.counts.people === 1 ? 'person' : 'people'}${withPhotos} for review. Nothing is saved yet. The user must open the app, go to More, then Import, and approve it. They can edit it first.`];
@@ -221,6 +253,10 @@ function checkPhotos(imp) {
     if (!f || f.photo === undefined) continue;
     const who = `people[${i}]`;
     const ph = f.photo;
+    if (ph && typeof ph.inbox === 'string') {   // set by resolvePhotos only: the image waits in storage
+      if (++count > MAX_PHOTOS_PER_PROPOSAL) return { error: `Too many photos in one call (the limit is ${MAX_PHOTOS_PER_PROPOSAL}).` };
+      continue;
+    }
     if (!ph || typeof ph !== 'object' || Array.isArray(ph) || typeof ph.data !== 'string') return { error: `${who}.fields.photo must be {data, caption} with data as a base64 string.` };
     if (ph.caption !== undefined && typeof ph.caption !== 'string') return { error: `${who}.fields.photo.caption must be text.` };
     if (!ph.data.length || ph.data.length > MAX_PHOTO_CHARS) return { error: `${who}.fields.photo.data is ${ph.data.length ? 'too large (' + ph.data.length + ' characters; the limit is ' + MAX_PHOTO_CHARS + ')' : 'empty'}. Shrink the image to a long edge of 400 px or less.` };
@@ -272,53 +308,100 @@ export async function uploadHandler(req, env, token) {
   if (!buf.length) return json({ error: 'bad_request', detail: 'empty body' }, 400);
   if (buf.length > MAX_STAGED_BYTES) return json({ error: 'photo_too_large', max: MAX_STAGED_BYTES, got: buf.length }, 413);
   const type = imageType(buf);
-  if (!type) return json({ error: 'bad_image', detail: 'Not a complete JPEG or PNG: the file is damaged or cut off.' }, 400);
+  if (!type || type === 'image/webp') return json({ error: 'bad_image', detail: 'Not a complete JPEG or PNG: the file is damaged or cut off.' }, 400);
   const have = await env.PHOTOS.list({ prefix: `stage/${claims.u}/`, limit: MAX_STAGED_PER_USER + 1 });
   if (have.objects.length >= MAX_STAGED_PER_USER) return json({ error: 'too_many_uploads', detail: 'Too many photos are waiting. Send a proposal first.' }, 429);
-  const ref = 'up_' + [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, '0')).join('');
+  const ref = newRef('up_');
   await env.PHOTOS.put(stageKey(claims.u, ref), buf, { httpMetadata: { contentType: type } });
   return json({ ref, bytes: buf.length, type, sha256: [...new Uint8Array(await crypto.subtle.digest('SHA-256', buf))].map((b) => b.toString(16).padStart(2, '0')).join('') });
 }
 
-// A complete JPEG (starts FFD8FF, ends FFD9) or PNG (signature, ends with the IEND chunk); anything else is cut off or damaged.
-function imageType(b) {
-  let end = b.length;
-  while (end > 0 && b[end - 1] === 0) end--;
-  if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff && end > 4 && b[end - 2] === 0xff && b[end - 1] === 0xd9) return 'image/jpeg';
-  const sig = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
-  const iend = [0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82];
-  if (b.length > 20 && sig.every((v, i) => b[i] === v) && iend.every((v, i) => b[b.length - 8 + i] === v)) return 'image/png';
+// Puts a downloaded or uploaded image on the photo: small JPEG/PNG ride inside the proposal, bigger ones wait in the inbox.
+async function place(env, auth, ph, bytes, type, inbox) {
+  if (bytes.length <= MAX_STAGED_BYTES && type !== 'image/webp') { ph.data = bytesToB64(bytes); return null; }
+  const have = await env.PHOTOS.list({ prefix: `inbox/${auth.user_id}/`, limit: MAX_INBOX_PER_USER + 1 });
+  if (have.objects.length >= MAX_INBOX_PER_USER) return 'Too many photos are waiting for review.';
+  const id = newRef('in_');
+  const key = inboxKey(auth.user_id, id);
+  await env.PHOTOS.put(key, bytes, { httpMetadata: { contentType: type } });
+  inbox.push(key);
+  ph.inbox = id; ph.mime = type;
   return null;
 }
 
-// Replaces each fields.photo.ref with the stored image (as base64, the same shape the app already reads). Returns an error text or null.
-async function resolveRefs(env, auth, imp, staged) {
+// Turns each fields.photo.url (downloaded now) or .ref (uploaded earlier) into the stored image. Returns an error text or null.
+async function resolvePhotos(env, auth, imp, staged, inbox) {
   for (const [i, p] of imp.people.entries()) {
     const ph = p && typeof p === 'object' && p.fields && typeof p.fields === 'object' ? p.fields.photo : undefined;
-    if (!ph || typeof ph !== 'object' || ph.ref === undefined) continue;
-    if (ph.data !== undefined) return `people[${i}].fields.photo has both ref and data; use only ref.`;
-    if (typeof ph.ref !== 'string' || !REF_RE.test(ph.ref)) return `people[${i}].fields.photo.ref is not a valid upload ref.`;
-    const key = stageKey(auth.user_id, ph.ref);
-    const obj = env.PHOTOS ? await env.PHOTOS.get(key) : null;
-    if (!obj) return `people[${i}].fields.photo.ref was not found. It may have expired (24 hours) or already been used; upload the file again with start_photo_upload.`;
-    const bytes = new Uint8Array(await obj.arrayBuffer());
-    ph.data = bytesToB64(bytes);
-    delete ph.ref;
-    staged.push(key);
+    if (!ph || typeof ph !== 'object') continue;
+    delete ph.inbox; delete ph.source; delete ph.mime;   // only the server sets these
+    if (ph.url === undefined && ph.ref === undefined) continue;
+    const who = `people[${i}].fields.photo`;
+    if ([ph.data, ph.url, ph.ref].filter((v) => v !== undefined).length > 1) return `${who} must have only one of url, ref or data.`;
+    if (ph.caption !== undefined && typeof ph.caption !== 'string') return `${who}.caption must be text.`;
+    if (!env.PHOTOS) return 'Photo uploads are not set up on the server.';
+    let bytes, type;
+    if (ph.url !== undefined) {
+      const got = await fetchImage(ph.url);
+      if (got.error) return `${who}.url could not be used: ${got.error}. Try another picture, ask the user to attach it, or leave the photo off.`;
+      ({ bytes, type } = got);
+      ph.source = String(ph.url);
+      delete ph.url;
+    } else {
+      if (typeof ph.ref !== 'string' || !REF_RE.test(ph.ref)) return `${who}.ref is not a valid upload ref.`;
+      const key = stageKey(auth.user_id, ph.ref);
+      const obj = await env.PHOTOS.get(key);
+      if (!obj) return `${who}.ref was not found. It may have expired (24 hours) or already been used; send the photo again.`;
+      bytes = new Uint8Array(await obj.arrayBuffer());
+      type = imageType(bytes) || 'image/jpeg';
+      delete ph.ref;
+      staged.push(key);
+    }
+    const err = await place(env, auth, ph, bytes, type, inbox);
+    if (err) return `${who}: ${err}`;
   }
   return null;
 }
 
-// Nightly: drop uploads that were never used.
+// A file attached in ChatGPT: download it from the temporary link and park it like an uploaded one.
+async function addFile(env, auth, args) {
+  if (!env.PHOTOS) return ['Photo uploads are not set up on the server.', true];
+  const link = args && args.file && args.file.download_url;
+  if (typeof link !== 'string') return ['No file arrived. Attach the photo to the chat and try again.', true];
+  const have = await env.PHOTOS.list({ prefix: `stage/${auth.user_id}/`, limit: MAX_STAGED_PER_USER + 1 });
+  if (have.objects.length >= MAX_STAGED_PER_USER) return ['Too many photos are waiting. Send a proposal first.', true];
+  const got = await fetchImage(link);
+  if (got.error) return [`The file could not be used: ${got.error}.`, true];
+  const ref = newRef('up_');
+  await env.PHOTOS.put(stageKey(auth.user_id, ref), got.bytes, { httpMetadata: { contentType: got.type } });
+  return [`Photo received. Now call propose_changes with fields.photo = {"ref": "${ref}", "caption": ""} for the person it shows. The ref lasts 24 hours.`];
+}
+
+// The signed-in app fetches (GET) or discards (DELETE) a waiting photo. Scoped to the session's user.
+export async function inboxApi(req, env, url, user) {
+  if (!env.PHOTOS) return json({ error: 'photos_not_configured' }, 501);
+  const id = url.pathname.slice('/api/inbox-photos/'.length);
+  if (!INBOX_ID_RE.test(id)) return json({ error: 'bad_request' }, 400);
+  if (req.method === 'DELETE') { await env.PHOTOS.delete(inboxKey(user.id, id)); return json({ ok: true }); }
+  if (req.method !== 'GET') return json({ error: 'not_found' }, 404);
+  const obj = await env.PHOTOS.get(inboxKey(user.id, id));
+  if (!obj) return json({ error: 'not_found' }, 404);
+  const bytes = new Uint8Array(await obj.arrayBuffer());
+  return new Response(bytes, { headers: { 'Content-Type': imageType(bytes) || 'application/octet-stream', 'Cache-Control': 'private, max-age=3600', 'X-Content-Type-Options': 'nosniff' } });
+}
+
+// Nightly: drop uploads that were never used, and waiting photos older than 30 days.
 export async function cleanStaged(env) {
   if (!env.PHOTOS || !env.PHOTOS.list) return;
-  const cutoff = Date.now() - STAGE_TTL_MS;
-  let cursor;
-  for (let n = 0; n < 20; n++) {
-    const r = await env.PHOTOS.list({ prefix: 'stage/', cursor, limit: 500 });
-    const old = r.objects.filter((o) => new Date(o.uploaded).getTime() < cutoff).map((o) => o.key);
-    if (old.length) await env.PHOTOS.delete(old);
-    if (!r.truncated) break;
-    cursor = r.cursor;
+  for (const [prefix, ttl] of [['stage/', STAGE_TTL_MS], ['inbox/', INBOX_TTL_MS]]) {
+    const cutoff = Date.now() - ttl;
+    let cursor;
+    for (let n = 0; n < 20; n++) {
+      const r = await env.PHOTOS.list({ prefix, cursor, limit: 500 });
+      const old = r.objects.filter((o) => new Date(o.uploaded).getTime() < cutoff).map((o) => o.key);
+      if (old.length) await env.PHOTOS.delete(old);
+      if (!r.truncated) break;
+      cursor = r.cursor;
+    }
   }
 }

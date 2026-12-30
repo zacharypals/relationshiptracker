@@ -6,6 +6,12 @@ Versions use MAJOR.MINOR.PATCH. The app version lives in `package.json` (shown i
 - MAJOR: a change that needs data migration or breaks older devices.
 Bump the version in every commit that changes behavior, then add a line here.
 
+## App 0.9.0 (server 0.6.0)
+- **Assistants can add photos without you uploading them.** A proposal can carry `fields.photo = {url}` (the server downloads the image) or, from ChatGPT, a photo you attached in the chat (new tool `add_photo_file`). Everything still waits for your approval.
+- Import review: choose the square that is kept (tap the face, slide to zoom), and see which site a downloaded photo came from.
+- Server: downloads are https only, public host names only, up to 5 MB, JPEG/PNG/WebP checked by content. Photos over 60 KB wait in private storage (`/api/inbox-photos/<id>`, signed-in only) and are deleted after 30 days.
+- The connector's format text now tells assistants to send photos themselves. No new migrations; run `npx wrangler deploy` from worker/.
+
 ## Server 0.5.0 (app unchanged, 0.8.2)
 
 - Assistants can upload a photo FILE instead of typing image data: new connector tool `start_photo_upload` returns a 15-minute signed address; PUT the file there, get a `ref`, and send `fields.photo = {ref, caption}` in `propose_changes`. The server checks that the file is a complete JPEG/PNG (60 KB max), parks it for 24 hours (20 per person, cleaned nightly), and puts the exact bytes into the proposal. Hand-typed base64 (`data`) still works but is no longer recommended.
